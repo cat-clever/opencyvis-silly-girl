@@ -722,7 +722,7 @@ class OpenVpnManageActivity : BaseActivity() {
                 setPadding(0, (10 * resources.displayMetrics.density).toInt(), 0, 0)
             }
             val compLzoHint = TextView(this@OpenVpnManageActivity).apply {
-                text = "若服务端推送 comp-lzo no/yes（如握手成功拿到了内网 IP 但数据不通），请开启此项"
+                text = "仅当服务端启用或推送 comp-lzo 时开启（如握手成功但数据不通）；现代未启用 LZO 的服务端开启会导致 lzo decompression failed 断连"
                 textSize = 11.5f
                 setTextColor(getColor(R.color.settings_summary))
             }

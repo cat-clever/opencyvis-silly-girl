@@ -73,8 +73,9 @@ object OvpnExporter {
         }
 
         if (!profile.clientKey.isNullOrBlank()) {
+            val normalizedKey = OvpnParser.normalizeClientKeyPem(profile.clientKey, profile.clientCert)
             sb.appendLine("<key>")
-            sb.appendLine(profile.clientKey.trim())
+            sb.appendLine(normalizedKey)
             sb.appendLine("</key>")
         }
 
@@ -148,7 +149,8 @@ object OvpnExporter {
             appendPemBlock(sb, "cert", profile.clientCert)
         }
         if (!profile.clientKey.isNullOrBlank()) {
-            appendPemBlock(sb, "key", profile.clientKey)
+            val normalizedKey = OvpnParser.normalizeClientKeyPem(profile.clientKey, profile.clientCert)
+            appendPemBlock(sb, "key", normalizedKey)
         }
         if (!profile.tlsAuth.isNullOrBlank()) {
             appendPemBlock(sb, "tls-auth", profile.tlsAuth)

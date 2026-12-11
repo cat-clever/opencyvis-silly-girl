@@ -2,16 +2,23 @@ package ai.sillygirl.proxy
 
 import ai.sillygirl.db.OpenVpnProfileEntity
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo
+import org.bouncycastle.asn1.sec.ECPrivateKey
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.openssl.PEMEncryptedKeyPair
 import org.bouncycastle.openssl.PEMKeyPair
 import org.bouncycastle.openssl.PEMParser
-import org.bouncycastle.openssl.jcajce.JcaPEMWriter
 import org.bouncycastle.openssl.jcajce.JceOpenSSLPKCS8DecryptorProviderBuilder
 import org.bouncycastle.openssl.jcajce.JcePEMDecryptorProviderBuilder
 import org.bouncycastle.pkcs.PKCS8EncryptedPrivateKeyInfo
+import org.bouncycastle.util.io.pem.PemObject
+import org.bouncycastle.util.io.pem.PemReader
+import org.bouncycastle.util.io.pem.PemWriter
+import java.io.ByteArrayInputStream
 import java.io.StringReader
 import java.io.StringWriter
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.util.UUID
 
 /**
@@ -234,7 +241,7 @@ object OvpnParser {
 
         val clientCert = (inlineBlocks["cert"] ?: externalFiles["cert"])?.trim()?.ifEmpty { null }
         val rawClientKey = (inlineBlocks["key"] ?: externalFiles["key"])?.trim()?.ifEmpty { null }
-        val clientKey = if (rawClientKey != null && isEncryptedPrivateKey(rawClientKey)) {
+        val decryptedClientKey = if (rawClientKey != null && isEncryptedPrivateKey(rawClientKey)) {
             if (keyPassphrase == null) {
                 return ParseResult.NeedsKeyPassphrase(
                     rawContent = rawContent,
@@ -247,6 +254,7 @@ object OvpnParser {
         } else {
             rawClientKey
         }
+        val clientKey = decryptedClientKey?.let { normalizeClientKeyPem(it, clientCert) }
         val tlsAuth = (inlineBlocks["tls-auth"] ?: externalFiles["tls-auth"])?.trim()?.ifEmpty { null }
         val tlsCrypt = (inlineBlocks["tls-crypt"] ?: externalFiles["tls-crypt"])?.trim()?.ifEmpty { null }
         val tlsCryptV2 = (inlineBlocks["tls-crypt-v2"] ?: externalFiles["tls-crypt-v2"])?.trim()?.ifEmpty { null }
@@ -331,11 +339,47 @@ object OvpnParser {
             is PrivateKeyInfo -> obj
             else -> throw IllegalArgumentException("不支持的私钥格式: ${obj.javaClass.simpleName}")
         }
+        // Always emit standard PKCS#8 ("BEGIN PRIVATE KEY") instead of JcaPEMWriter's
+        // legacy SEC1 "BEGIN EC PRIVATE KEY", because JcaPEMWriter strips the outer PKCS#8
+        // AlgorithmIdentifier curve OID (e.g. prime256v1) when the inner SEC1 ECPrivateKey
+        // omits [0] parameters, which causes Go crypto/tls to fail with "failed to parse private key".
+        encodePkcs8PrivateKeyPem(privateKeyInfo)
+    }
+
+    /**
+     * Repairs legacy SEC1 `EC PRIVATE KEY` blocks that omit the `[0] parameters` curve OID
+     * (such as keys decrypted by earlier builds using JcaPEMWriter) by reconstructing a
+     * standard PKCS#8 `PRIVATE KEY` using the EC algorithm/curve OID from [certPem].
+     */
+    fun normalizeClientKeyPem(keyPem: String, certPem: String?): String {
+        val trimmedKey = keyPem.trim()
+        if (trimmedKey.isEmpty() || certPem.isNullOrBlank()) return trimmedKey
+        return runCatching {
+            val pemObj = PemReader(StringReader(trimmedKey)).use { it.readPemObject() }
+                ?: return@runCatching trimmedKey
+            if (!pemObj.type.equals("EC PRIVATE KEY", ignoreCase = true)) {
+                return@runCatching trimmedKey
+            }
+            val ecKey = ECPrivateKey.getInstance(pemObj.content)
+            if (ecKey.parametersObject != null) {
+                return@runCatching trimmedKey
+            }
+            val cf = CertificateFactory.getInstance("X.509")
+            val cert = cf.generateCertificate(
+                ByteArrayInputStream(certPem.trim().toByteArray(Charsets.UTF_8))
+            ) as X509Certificate
+            val spki = SubjectPublicKeyInfo.getInstance(cert.publicKey.encoded)
+            val pkcs8 = PrivateKeyInfo(spki.algorithm, ecKey)
+            encodePkcs8PrivateKeyPem(pkcs8)
+        }.getOrDefault(trimmedKey)
+    }
+
+    private fun encodePkcs8PrivateKeyPem(privateKeyInfo: PrivateKeyInfo): String {
         val sw = StringWriter()
-        JcaPEMWriter(sw).use { writer ->
-            writer.writeObject(privateKeyInfo)
+        PemWriter(sw).use { writer ->
+            writer.writeObject(PemObject("PRIVATE KEY", privateKeyInfo.encoded))
         }
-        sw.toString().trim()
+        return sw.toString().trim()
     }
 
     /**
