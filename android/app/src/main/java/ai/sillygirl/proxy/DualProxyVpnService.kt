@@ -103,7 +103,12 @@ class DualProxyVpnService : VpnService() {
     private var statsJob: Job? = null
     private var reconnectJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
     private var lastActiveNetwork: Network? = null
+    @Volatile
+    private var networkWasLost = false
+    @Volatile
+    private var lastNetworkReloadAt = 0L
 
     @Volatile
     private var isConnected = false
@@ -532,12 +537,30 @@ class DualProxyVpnService : VpnService() {
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 val prev = lastActiveNetwork
+                val wasLost = networkWasLost
                 lastActiveNetwork = network
-                if (prev != null && prev != network) {
+                networkWasLost = false
+                if ((prev != null && prev != network) || wasLost) {
                     if (isConnected) {
-                        Log.i(TAG, "Underlying network switched, notifying mihomo core")
-                        ProxyLogStore.append(this@DualProxyVpnService, "INFO", "Underlying network switched; flushing stale sockets")
+                        Log.i(TAG, "Underlying network changed/restored, flushing sockets")
+                        ProxyLogStore.append(
+                            this@DualProxyVpnService,
+                            "INFO",
+                            "Underlying network changed/restored; flushing stale sockets",
+                        )
                         MihomoNative.notifyNetworkChanged()
+                        if (currentOpenVpnName != null) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastNetworkReloadAt > 3000L) {
+                                lastNetworkReloadAt = now
+                                ProxyLogStore.append(
+                                    this@DualProxyVpnService,
+                                    "INFO",
+                                    "Rebuilding OpenVPN/tunnel outbound on new network",
+                                )
+                                serviceScope.launch { reloadConfigInPlace() }
+                            }
+                        }
                     } else if (!userInitiatedStop && ProxyPreferences(this@DualProxyVpnService).current().autoReconnect) {
                         ProxyLogStore.append(this@DualProxyVpnService, "INFO", "Network restored; triggering auto-reconnect")
                         serviceScope.launch { startVpn() }
@@ -546,6 +569,7 @@ class DualProxyVpnService : VpnService() {
             }
 
             override fun onLost(network: Network) {
+                networkWasLost = true
                 ProxyLogStore.append(this@DualProxyVpnService, "WARN", "Underlying network lost")
             }
         }
@@ -558,6 +582,7 @@ class DualProxyVpnService : VpnService() {
         val cb = networkCallback ?: return
         networkCallback = null
         lastActiveNetwork = null
+        networkWasLost = false
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
         runCatching { cm.unregisterNetworkCallback(cb) }
     }

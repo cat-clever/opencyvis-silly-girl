@@ -138,6 +138,9 @@ object OvpnExporter {
         if (!profile.keyDirection.isNullOrBlank()) {
             sb.appendLine("    key-direction: ${yamlQuote(profile.keyDirection)}")
         }
+        sb.appendLine("    ping: 10")
+        sb.appendLine("    ping-restart: 40")
+        sb.appendLine("    handshake-timeout: 15")
         sb.appendLine("    tran-window: 3600")
         sb.appendLine("    remote-dns-resolve: true")
         if (!dialerProxy.isNullOrBlank()) {

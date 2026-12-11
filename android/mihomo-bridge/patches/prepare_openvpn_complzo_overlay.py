@@ -164,6 +164,18 @@ def main() -> int:
 
         client_patched = patch_once(
             client_patched,
+            "func (c *Client) WritePing(ctx context.Context) error {\n"
+            "\treturn c.writeDataPacket(ctx, openVPNPingPacket, false)\n"
+            "}\n",
+            "func (c *Client) WritePing(ctx context.Context) error {\n"
+            "\t// Match OpenVPN ping.c encrypt_sign(c, true): apply LZO framing when active.\n"
+            "\treturn c.writeDataPacket(ctx, openVPNPingPacket, true)\n"
+            "}\n",
+            "client.go WritePing",
+        )
+
+        client_patched = patch_once(
+            client_patched,
             "\tif compress && c.config.CompLZO == CompLzoYes {\n",
             "\tif compress && c.effectiveCompLZO.Load() {\n",
             "client.go writeDataPacket",
@@ -171,8 +183,29 @@ def main() -> int:
 
         client_patched = patch_once(
             client_patched,
-            "\t\tif c.config.CompLZO == CompLzoYes && len(plain) > 0 {\n",
-            "\t\tif c.effectiveCompLZO.Load() && len(plain) > 0 {\n",
+            "\t\tc.markReceive()\n"
+            "\t\tif IsPingPacket(plain) {\n"
+            "\t\t\tcontinue\n"
+            "\t\t}\n"
+            "\t\tif c.config.CompLZO == CompLzoYes && len(plain) > 0 {\n"
+            "\t\t\treturn lzo1xDecompressSafe(plain)\n"
+            "\t\t}\n"
+            "\t\treturn plain, nil\n",
+            "\t\tc.markReceive()\n"
+            "\t\tif c.effectiveCompLZO.Load() && len(plain) > 0 {\n"
+            "\t\t\tvar err error\n"
+            "\t\t\tplain, err = lzo1xDecompressSafe(plain)\n"
+            "\t\t\tif err != nil {\n"
+            "\t\t\t\treturn nil, err\n"
+            "\t\t\t}\n"
+            "\t\t\tif len(plain) == 0 {\n"
+            "\t\t\t\tcontinue\n"
+            "\t\t\t}\n"
+            "\t\t}\n"
+            "\t\tif IsPingPacket(plain) {\n"
+            "\t\t\tcontinue\n"
+            "\t\t}\n"
+            "\t\treturn plain, nil\n",
             "client.go ReadIPPacket",
         )
 
