@@ -722,7 +722,7 @@ class OpenVpnManageActivity : BaseActivity() {
                 setPadding(0, (10 * resources.displayMetrics.density).toInt(), 0, 0)
             }
             val compLzoHint = TextView(this@OpenVpnManageActivity).apply {
-                text = "仅当服务端启用或推送 comp-lzo 时开启（如握手成功但数据不通）；现代未启用 LZO 的服务端开启会导致 lzo decompression failed 断连"
+                text = "默认已支持根据服务端 PUSH_REPLY 自动适配 LZO 帧头；仅当服务端未推送但静态要求 comp-lzo 时需手动开启"
                 textSize = 11.5f
                 setTextColor(getColor(R.color.settings_summary))
             }

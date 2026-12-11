@@ -28,7 +28,18 @@ cd "$SCRIPT_DIR"
 go mod tidy
 MIHOMO_VERSION="$(go list -m -f '{{.Version}}' github.com/metacubex/mihomo 2>/dev/null || true)"
 MIHOMO_VERSION="${MIHOMO_VERSION:-v1.19.29}"
+MIHOMO_DIR="$(go list -m -f '{{.Dir}}' github.com/metacubex/mihomo 2>/dev/null || true)"
 echo "Resolved mihomo version: $MIHOMO_VERSION"
+
+OVERLAY_TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$OVERLAY_TMP_DIR"' EXIT
+OVERLAY_FLAGS=()
+if [ -n "$MIHOMO_DIR" ] && [ -f "$SCRIPT_DIR/patches/prepare_openvpn_complzo_overlay.py" ] && command -v python3 >/dev/null 2>&1; then
+    OVERLAY_JSON="$(python3 "$SCRIPT_DIR/patches/prepare_openvpn_complzo_overlay.py" "$MIHOMO_DIR" "$OVERLAY_TMP_DIR" || true)"
+    if [ -n "$OVERLAY_JSON" ] && [ -f "$OVERLAY_JSON" ]; then
+        OVERLAY_FLAGS=(-overlay "$OVERLAY_JSON")
+    fi
+fi
 
 for ABI in $ABIS; do
     case "$ABI" in
@@ -59,6 +70,7 @@ for ABI in $ABIS; do
     GOARCH="$GOARCH" \
     CC="$CC_BIN" \
     go build \
+        "${OVERLAY_FLAGS[@]}" \
         -tags "with_gvisor,cmfa" \
         -trimpath \
         -ldflags "-s -w -checklinkname=0 -X 'github.com/metacubex/mihomo/constant.Version=${MIHOMO_VERSION}'" \
