@@ -2,13 +2,17 @@ package ai.sillygirl.remoteim
 
 import ai.sillygirl.AgentService
 import ai.sillygirl.config.ConfigRepository
+import ai.sillygirl.db.ConversationEntity
+import ai.sillygirl.engine.AgentEngine
 import ai.sillygirl.engine.AgentState
 import ai.sillygirl.engine.StepResult
+import ai.sillygirl.engine.StepScreenshot
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -230,6 +234,7 @@ class ImAgentBridgeTest {
                     reasoningEffortOverride = any(),
                     permissionModeOverride = any(),
                     autoRestart = any(),
+                    source = any(),
                     onConversationResolved = capture(callbackSlot),
                 )
             } answers {
@@ -248,6 +253,7 @@ class ImAgentBridgeTest {
                     reasoningEffortOverride = any(),
                     permissionModeOverride = any(),
                     autoRestart = false,
+                    source = "feishu",
                     onConversationResolved = any(),
                 )
             }
@@ -274,6 +280,7 @@ class ImAgentBridgeTest {
                     reasoningEffortOverride = any(),
                     permissionModeOverride = any(),
                     autoRestart = false,
+                    source = "feishu",
                     onConversationResolved = any(),
                 )
             }
@@ -291,4 +298,38 @@ class ImAgentBridgeTest {
         verify(exactly = 1) { config.setImChannelConversationId("feishu", null) }
         verify(exactly = 1) { svc.resetConversation() }
     }
+
+    @Test
+    fun `notification agent runs do not mirror progress or completion to Remote IM`() =
+        runTest(dispatcher.scheduler) {
+            val stateFlow = MutableStateFlow<AgentState>(AgentState.Idle())
+            val stepsFlow = MutableSharedFlow<StepResult>(extraBufferCapacity = 4)
+            val shotsFlow = MutableSharedFlow<StepScreenshot>(extraBufferCapacity = 4)
+            val engine = mockk<AgentEngine>(relaxed = true)
+            every { engine.state } returns stateFlow
+            every { engine.stepResults } returns stepsFlow
+            every { engine.stepScreenshots } returns shotsFlow
+
+            val engineFlow = MutableStateFlow<AgentEngine?>(null)
+            val svc = mockk<AgentService>(relaxed = true)
+            every { svc.engineFlow } returns engineFlow
+            every { svc.currentTaskSource } returns ConversationEntity.SOURCE_NOTIFICATION
+            every { config.imSendStepScreenshots } returns true
+            every { stringProvider.notifyTaskComplete(any()) } returns "task complete"
+
+            bridge.bind(svc)
+            bridge.bindActiveSession("feishu", "ou_1")
+            engineFlow.value = engine
+            runCurrent()
+
+            stateFlow.value = AgentState.Running(1, "running custom skill")
+            stepsFlow.tryEmit(step(1, "sent notification via custom skill"))
+            shotsFlow.tryEmit(StepScreenshot(1, byteArrayOf(1, 2, 3)))
+            stateFlow.value = AgentState.Idle("notified via skill")
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { manager.sendText(any(), any(), any(), any()) }
+            coVerify(exactly = 0) { manager.sendPhoto(any(), any(), any(), any(), any()) }
+            coVerify(exactly = 0) { manager.sendTyping(any(), any()) }
+        }
 }

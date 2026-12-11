@@ -134,6 +134,20 @@
                 android:textColor="@color/home_on_surface_muted"
                 android:textSize="12sp" />
 
+            <TextView
+                android:id="@+id/schedule_run_now"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_schedule_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:text="@string/schedule_run_now"
+                android:textSize="11sp" />
+
             <com.google.android.material.switchmaterial.SwitchMaterial
                 android:id="@+id/schedule_switch"
                 android:layout_width="wrap_content"

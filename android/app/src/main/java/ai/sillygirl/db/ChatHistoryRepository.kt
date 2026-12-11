@@ -10,14 +10,18 @@ class ChatHistoryRepository(context: Context) {
     private val appContext = context.applicationContext
     private val dao = AppDatabase.getInstance(context).chatDao()
 
-    suspend fun startConversation(instruction: String): Long = withContext(Dispatchers.IO) {
+    suspend fun startConversation(
+        instruction: String,
+        source: String = ConversationEntity.SOURCE_LOCAL,
+    ): Long = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         dao.insertConversation(
             ConversationEntity(
                 title = instruction,
                 status = "running",
                 createdAt = now,
-                updatedAt = now
+                updatedAt = now,
+                source = ConversationEntity.normalizeSource(source),
             )
         )
     }
@@ -27,6 +31,7 @@ class ChatHistoryRepository(context: Context) {
         type: MessageType,
         text: String,
         imagePath: String? = null,
+        source: String = ConversationEntity.SOURCE_LOCAL,
     ) = withContext(Dispatchers.IO) {
         dao.insertMessage(
             ChatMessageEntity(
@@ -34,6 +39,7 @@ class ChatHistoryRepository(context: Context) {
                 type = type.name,
                 text = text,
                 timestamp = System.currentTimeMillis(),
+                source = ConversationEntity.normalizeSource(source),
                 imagePath = imagePath
             )
         )

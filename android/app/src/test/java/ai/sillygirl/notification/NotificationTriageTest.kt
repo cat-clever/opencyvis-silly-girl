@@ -170,5 +170,6 @@ class NotificationTriageTest {
         assertTrue(instruction.contains("notify_user"))
         assertTrue(instruction.contains("WeChat"))
         assertTrue(instruction.contains("Notify via WeChat or Feishu"))
+        assertTrue(instruction.contains("do NOT also call send_remote_im"))
     }
 }

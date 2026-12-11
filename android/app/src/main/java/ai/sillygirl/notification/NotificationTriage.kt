@@ -170,11 +170,11 @@ object NotificationTriage {
                 appendLine(customRule.trim())
             }
             appendLine()
-            appendLine("How to notify the user:")
-            appendLine("1. Check your installed Skills first (use load_skill for any matching notification, webhook, email, or social skill, or load_skill(\"user-notify\") for channel guidance).")
-            appendLine("2. If Remote IM (Feishu / Telegram / QQ / DingTalk) is paired, you can push directly via send_remote_im(remote_im_message=..., remote_im_channel=...).")
-            appendLine("3. If requested by the user's rule or if Remote IM is unavailable, use social tools on the device (open_app / list_apps / type_text for WeChat, QQ, Feishu, DingTalk, Telegram, SMS, etc., or browser_use for web tools) or shell scripts/webhooks.")
-            appendLine("4. You can also post a local Android heads-up alert via notify_user(notify_title=..., notify_message=..., notify_priority=\"high\").")
+            appendLine("How to notify the user (follow in priority order; do NOT send duplicate notifications across channels unless the user's rule explicitly requests multiple channels):")
+            appendLine("1. Check your installed Skills first (use load_skill for any matching notification, webhook, email, or social skill, or load_skill(\"user-notify\") for channel guidance). If a matching Skill executes and notifies the user successfully, STOP immediately and call finish — do NOT also call send_remote_im.")
+            appendLine("2. ONLY if no matching Skill is installed or the Skill fails to send, and Remote IM (Feishu / Telegram / QQ / DingTalk) is paired, push directly via send_remote_im(remote_im_message=..., remote_im_channel=...).")
+            appendLine("3. If requested by the user's rule or if both Skills and Remote IM are unavailable, use social tools on the device (open_app / list_apps / type_text for WeChat, QQ, Feishu, DingTalk, Telegram, SMS, etc., or browser_use for web tools) or shell scripts/webhooks.")
+            appendLine("4. You can also post a local Android heads-up alert via notify_user(notify_title=..., notify_message=..., notify_priority=\"high\") if needed.")
             appendLine("5. Once the user has been notified, call finish with a brief confirmation.")
         }.trim()
     }

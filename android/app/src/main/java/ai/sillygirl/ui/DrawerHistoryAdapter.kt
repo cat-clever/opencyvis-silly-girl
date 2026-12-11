@@ -38,6 +38,7 @@ class DrawerHistoryAdapter(
 
     private var conversations: List<ConversationEntity> = emptyList()
     private var query: String = ""
+    private var sourceFilter: String? = null
     private var rows: List<Row> = emptyList()
     private var selectionMode: Boolean = false
     private val selectedIds = LinkedHashSet<Long>()
@@ -104,11 +105,22 @@ class DrawerHistoryAdapter(
         rebuild()
     }
 
+    fun setSourceFilter(source: String?) {
+        val next = source?.let { ConversationEntity.normalizeSource(it) }
+        if (next == sourceFilter) return
+        sourceFilter = next
+        rebuild()
+    }
+
+    fun getSourceFilter(): String? = sourceFilter
+
     private fun rebuild() {
-        val visible = if (query.isEmpty()) {
-            conversations
-        } else {
-            conversations.filter { it.title.contains(query, ignoreCase = true) }
+        val visible = conversations.filter { conv ->
+            val matchesSource = sourceFilter == null ||
+                ConversationEntity.normalizeSource(conv.source) == sourceFilter
+            val matchesQuery = query.isEmpty() ||
+                conv.title.contains(query, ignoreCase = true)
+            matchesSource && matchesQuery
         }
 
         // Pinned conversations form their own group above the date groups.
@@ -171,11 +183,13 @@ class DrawerHistoryAdapter(
 
     private inner class ItemViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val checkbox: CheckBox = itemView.findViewById(R.id.checkbox_drawer_select)
+        private val sourceTag: TextView = itemView.findViewById(R.id.text_drawer_source_tag)
         private val title: TextView = itemView.findViewById(R.id.text_drawer_title)
         private val time: TextView = itemView.findViewById(R.id.text_drawer_time)
         private val pin: ImageView = itemView.findViewById(R.id.image_pin)
 
         fun bind(conversation: ConversationEntity) {
+            ConversationSourceTag.bindBadge(sourceTag, conversation.source)
             title.text = conversation.title
             pin.visibility = if (conversation.pinned) View.VISIBLE else View.GONE
             time.text = DateUtils.getRelativeTimeSpanString(

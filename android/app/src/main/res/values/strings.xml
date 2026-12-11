@@ -855,6 +855,16 @@
     <string name="conversation_rail_cd">Conversation progress</string>
     <string name="conversation_rail_image">Image</string>
     <string name="conversation_rail_count">%1$d / %2$d</string>
+    <string name="conversation_source_filter_all">All</string>
+    <string name="conversation_source_local">Local</string>
+    <string name="conversation_source_telegram">TG</string>
+    <string name="conversation_source_qq">QQ</string>
+    <string name="conversation_source_feishu">Feishu</string>
+    <string name="conversation_source_dingtalk">DingTalk</string>
+    <string name="conversation_source_notification">Auto-Fwd</string>
+    <string name="conversation_source_notification_short">Fwd</string>
+    <string name="conversation_source_scheduled">Auto Task</string>
+    <string name="conversation_source_scheduled_short">Task</string>
     <string name="home_cd_send">Send</string>
     <string name="home_cd_voice_input">Voice input</string>
     <string name="home_cd_stop_listening">Stop listening</string>
@@ -1102,6 +1112,9 @@
     <string name="schedule_delete_title">Delete task</string>
     <string name="schedule_delete_message">Delete “%s”? This removes both the routine and its schedule.</string>
     <string name="schedule_delete_confirm">Delete</string>
+    <string name="schedule_run_now">Run now</string>
+    <string name="schedule_run_now_started">Running “%s”</string>
+    <string name="schedule_run_now_content_description">Run %s now</string>
     <string name="schedule_edit_action">Edit</string>
     <string name="schedule_delete_action">Delete</string>
     <string name="schedule_more">More options</string>

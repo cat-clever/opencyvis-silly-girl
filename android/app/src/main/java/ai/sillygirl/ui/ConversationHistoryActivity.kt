@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.Toast
 import ai.sillygirl.BaseActivity
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -23,6 +24,8 @@ class ConversationHistoryActivity : BaseActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var historyRepo: ChatHistoryRepository
     private lateinit var adapter: ConversationHistoryAdapter
+    private lateinit var sourceFiltersContainer: LinearLayout
+    private var allConversations: List<ConversationEntity> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,6 +39,8 @@ class ConversationHistoryActivity : BaseActivity() {
             onLongClick = { conv -> showConversationMenu(conv) }
         )
 
+        sourceFiltersContainer = findViewById(R.id.container_source_filters)
+
         findViewById<RecyclerView>(R.id.recycler_conversations).apply {
             layoutManager = LinearLayoutManager(this@ConversationHistoryActivity)
             adapter = this@ConversationHistoryActivity.adapter
@@ -43,6 +48,7 @@ class ConversationHistoryActivity : BaseActivity() {
 
         findViewById<Button>(R.id.btn_back).setOnClickListener { finish() }
 
+        renderSourceFilters()
         loadConversations()
     }
 
@@ -56,10 +62,25 @@ class ConversationHistoryActivity : BaseActivity() {
         super.onDestroy()
     }
 
+    private fun renderSourceFilters() {
+        ConversationSourceTag.renderFilterPills(
+            context = this,
+            container = sourceFiltersContainer,
+            conversations = allConversations,
+            selectedSource = adapter.getSourceFilter(),
+            onSelect = { selected ->
+                adapter.setSourceFilter(selected)
+                renderSourceFilters()
+            },
+        )
+    }
+
     private fun loadConversations() {
         scope.launch {
             val conversations = historyRepo.getAllConversations()
+            allConversations = conversations
             adapter.submitList(conversations)
+            renderSourceFilters()
         }
     }
 
@@ -126,7 +147,9 @@ class ConversationHistoryActivity : BaseActivity() {
             .setPositiveButton(R.string.routine_manage_delete) { _, _ ->
                 scope.launch {
                     historyRepo.deleteConversation(conv.id)
+                    allConversations = allConversations.filterNot { it.id == conv.id }
                     adapter.removeConversation(conv.id)
+                    renderSourceFilters()
                 }
             }
             .setNegativeButton(R.string.action_cancel, null)

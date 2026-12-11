@@ -37,7 +37,7 @@ object BundledSkills {
     val all: List<Definition> = listOf(
         Definition(BROWSER_USE_ID, "1.2.0", BROWSER_USE),
         Definition(USER_ASK_ID, "1.2.0", USER_ASK),
-        Definition(USER_NOTIFY_ID, "1.0.0", USER_NOTIFY),
+        Definition(USER_NOTIFY_ID, "1.1.0", USER_NOTIFY),
         Definition(SKILL_CREATOR_ID, "2.1.0", SKILL_CREATOR),
         Definition(WEB_REMOTE_ID, "1.0.0", WEB_REMOTE),
         Definition(VD_COORDINATES_ID, "1.0.0", VD_COORDINATES),
@@ -225,7 +225,7 @@ description: 说明这个技能做什么、什么时候使用。描述是触发�
 
     private const val USER_NOTIFY = """---
 name: 用户通知
-version: 1.0.0
+version: 1.1.0
 description: 通过多种渠道向用户发送通知、提醒或消息汇总。支持调用已安装的通知/社交 Skill（Webhook、Bark、ntfy、邮件等）、远程 IM（send_remote_im：飞书/Telegram/QQ/钉钉）、本机社交工具（微信、QQ、飞书、钉钉、短信等）以及本地系统通知（notify_user）。
 ---
 
@@ -235,10 +235,13 @@ description: 通过多种渠道向用户发送通知、提醒或消息汇总。�
 
 ## 渠道选择顺序
 
+按以下优先级选择渠道；**一旦某个渠道发送成功，直接调用 `finish` 结束，不要再重复通过远程 IM 等其他渠道发送**（除非用户规则明确要求多渠道同时发送）：
+
 1. **优先检查已安装的通知 / 社交 Skill**
    - 先查看系统提示中的已安装技能列表；如果存在与当前需求匹配的技能（例如 Webhook、Bark、ntfy、PushDeer、Server酱、企业微信/钉钉/飞书群机器人、Discord、Slack、邮件等），先调用 `load_skill` 读取说明并按技能步骤执行。
+   - **若匹配的 Skill 执行并发送成功，则通知已完成，直接调用 `finish`，不要再调用 `send_remote_im` 发送远程 IM 消息。**
 2. **远程 IM 通道（`send_remote_im`）**
-   - 如果用户已配对飞书、Telegram、QQ 或钉钉，直接调用 `send_remote_im(remote_im_message=..., remote_im_channel=...)`：
+   - 仅当**没有匹配的通知 / 社交 Skill 或 Skill 执行失败**（或用户规则明确指定远程 IM）时，如果用户已配对飞书、Telegram、QQ 或钉钉，再调用 `send_remote_im(remote_im_message=..., remote_im_channel=...)`：
      - 指定渠道：`remote_im_channel="feishu"` / `"telegram"` / `"qq"` / `"dingtalk"`；
      - 留空：回到当前 IM 会话渠道（如从 Telegram 发起的任务只回 Telegram）；无会话时发送到所有已配对渠道；
      - `"all"`：向所有已配对渠道广播。

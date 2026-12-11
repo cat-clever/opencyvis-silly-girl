@@ -6,12 +6,60 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import androidx.core.content.ContextCompat
+import ai.sillygirl.AgentService
 import ai.sillygirl.db.AppDatabase
 import ai.sillygirl.db.RoutineEntity
 import java.util.Calendar
 
 object ScheduleManager {
     private const val TAG = "ScheduleManager"
+    const val ACTION_START_SCHEDULED = "ai.sillygirl.START_SCHEDULED"
+
+    fun resolveInstruction(context: Context, routine: RoutineEntity): String {
+        val instrResId = context.resources.getIdentifier(
+            routine.instruction, "string", context.packageName
+        )
+        return if (instrResId != 0) {
+            context.getString(instrResId)
+        } else {
+            routine.instruction
+        }
+    }
+
+    fun buildStartScheduledIntent(context: Context, routine: RoutineEntity): Intent {
+        val instruction = resolveInstruction(context, routine)
+        return Intent(context, AgentService::class.java).apply {
+            action = ACTION_START_SCHEDULED
+            putExtra("instruction", instruction)
+            putExtra("routine_id", routine.id)
+        }
+    }
+
+    /**
+     * Trigger a scheduled routine immediately without altering its upcoming schedule.
+     * Should be called from a background thread because it updates Room stats.
+     */
+    fun runNow(context: Context, routine: RoutineEntity): Boolean {
+        val instruction = resolveInstruction(context, routine)
+        if (instruction.isBlank()) {
+            Log.w(TAG, "Cannot run routine ${routine.id}: instruction is blank")
+            return false
+        }
+        val serviceIntent = Intent(context, AgentService::class.java).apply {
+            action = ACTION_START_SCHEDULED
+            putExtra("instruction", instruction)
+            putExtra("routine_id", routine.id)
+        }
+        ContextCompat.startForegroundService(context, serviceIntent)
+
+        val now = System.currentTimeMillis()
+        val dao = AppDatabase.getInstance(context).routineDao()
+        dao.updateTriggerTimes(routine.id, now, routine.nextTriggerAt)
+        dao.incrementUseCount(routine.id, now)
+        Log.i(TAG, "Manually triggered routine ${routine.id}")
+        return true
+    }
 
     fun register(context: Context, routine: RoutineEntity) {
         if (!routine.scheduleEnabled) return

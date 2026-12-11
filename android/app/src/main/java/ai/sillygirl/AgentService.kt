@@ -51,6 +51,7 @@ import ai.sillygirl.config.ReasoningEffort
 import ai.sillygirl.db.AppDatabase
 import ai.sillygirl.db.ChatHistoryRepository
 import ai.sillygirl.db.ChatMessageEntity
+import ai.sillygirl.db.ConversationEntity
 import ai.sillygirl.db.GlobalMemoryRepository
 import ai.sillygirl.db.SkillRepository
 import ai.sillygirl.display.TaskDisplayGuard
@@ -184,6 +185,9 @@ class AgentService : Service() {
     private lateinit var mcpServerStore: McpServerStore
     private lateinit var browserMcpServer: BrowserMcpServer
     var currentConversationId: Long? = null
+        private set
+    @Volatile
+    var currentTaskSource: String = ConversationEntity.SOURCE_LOCAL
         private set
     var currentInstruction: String = ""
         private set
@@ -788,8 +792,13 @@ class AgentService : Service() {
             intent?.action == "ai.sillygirl.START_NOTIFICATION_AGENT"
         ) {
             val instruction = intent.getStringExtra("instruction") ?: return START_STICKY
+            val source = if (intent.action == "ai.sillygirl.START_NOTIFICATION_AGENT") {
+                ConversationEntity.SOURCE_NOTIFICATION
+            } else {
+                ConversationEntity.SOURCE_SCHEDULED
+            }
             Log.i(TAG, "Background task triggered (${intent.action}): $instruction")
-            startAgent(instruction)
+            startAgent(instruction, source = source)
             return START_STICKY
         }
 
@@ -943,6 +952,7 @@ class AgentService : Service() {
         reasoningEffortOverride: ReasoningEffort? = null,
         permissionModeOverride: PermissionMode? = null,
         autoRestart: Boolean = false,
+        source: String = ConversationEntity.SOURCE_LOCAL,
         onConversationResolved: ((Long) -> Unit)? = null,
     ) {
         if (!autoRestart) {
@@ -955,6 +965,7 @@ class AgentService : Service() {
         }
         runReasoningEffort = reasoningEffortOverride
         runPermissionMode = permissionModeOverride
+        currentTaskSource = ConversationEntity.normalizeSource(source)
         currentImageBase64 = imageBase64
         // If in VIEW/TAKEOVER, return to CHAT first
         if (displayState != DisplayState.CHAT) {
@@ -1166,11 +1177,12 @@ class AgentService : Service() {
             Log.i(TAG, "Agent started with instruction: $instruction")
 
             // Persist conversation to history DB
+            val normalizedSource = ConversationEntity.normalizeSource(source)
             val convId = if (effectiveConversationId != null) {
                 historyRepo.updateStatus(effectiveConversationId, "running")
                 effectiveConversationId
             } else {
-                historyRepo.startConversation(instruction)
+                historyRepo.startConversation(instruction, normalizedSource)
             }
             currentConversationId = convId
             onConversationResolved?.invoke(convId)
@@ -1180,7 +1192,7 @@ class AgentService : Service() {
                 browserUseManager.switchSession(convId)
             }
             if (!autoRestart) {
-                historyRepo.addMessage(convId, MessageType.USER_INPUT, instruction)
+                historyRepo.addMessage(convId, MessageType.USER_INPUT, instruction, source = normalizedSource)
             }
 
             observeHistoryWrites()

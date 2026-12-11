@@ -103,6 +103,7 @@ class ScheduleListActivity : BaseActivity() {
 
         adapter = ScheduleAdapter(
             onEdit = { task -> showTaskSheet(task) },
+            onRunNow = { task -> runTaskNow(task) },
             onToggle = { task, checked -> onSwitchToggled(task, checked) },
             onMore = { anchor, task -> showMoreMenu(anchor, task) },
         )
@@ -228,10 +229,15 @@ class ScheduleListActivity : BaseActivity() {
     private fun showMoreMenu(anchor: View, task: RoutineEntity) {
         if (task.isSystemTask) return
         PopupMenu(this, anchor).apply {
-            menu.add(0, MENU_EDIT, 0, R.string.schedule_edit_action)
-            menu.add(0, MENU_DELETE, 1, R.string.schedule_delete_action)
+            menu.add(0, MENU_RUN_NOW, 0, R.string.schedule_run_now)
+            menu.add(0, MENU_EDIT, 1, R.string.schedule_edit_action)
+            menu.add(0, MENU_DELETE, 2, R.string.schedule_delete_action)
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
+                    MENU_RUN_NOW -> {
+                        runTaskNow(task)
+                        true
+                    }
                     MENU_EDIT -> {
                         showTaskSheet(task)
                         true
@@ -244,6 +250,22 @@ class ScheduleListActivity : BaseActivity() {
                 }
             }
             show()
+        }
+    }
+
+    private fun runTaskNow(task: RoutineEntity) {
+        scope.launch {
+            val started = withContext(Dispatchers.IO) {
+                ScheduleManager.runNow(this@ScheduleListActivity, task)
+            }
+            if (started) {
+                Toast.makeText(
+                    this@ScheduleListActivity,
+                    getString(R.string.schedule_run_now_started, displayName(task)),
+                    Toast.LENGTH_SHORT,
+                ).show()
+                loadTasks()
+            }
         }
     }
 
@@ -964,6 +986,7 @@ class ScheduleListActivity : BaseActivity() {
 
     private inner class ScheduleAdapter(
         private val onEdit: (RoutineEntity) -> Unit,
+        private val onRunNow: (RoutineEntity) -> Unit,
         private val onToggle: (RoutineEntity, Boolean) -> Unit,
         private val onMore: (View, RoutineEntity) -> Unit,
     ) : RecyclerView.Adapter<ScheduleAdapter.ViewHolder>() {
@@ -996,6 +1019,7 @@ class ScheduleListActivity : BaseActivity() {
             private val typePill: TextView = itemView.findViewById(R.id.schedule_type)
             private val trigger: TextView = itemView.findViewById(R.id.schedule_trigger)
             private val next: TextView = itemView.findViewById(R.id.schedule_next)
+            private val runNow: TextView = itemView.findViewById(R.id.schedule_run_now)
             private val switch: SwitchMaterial = itemView.findViewById(R.id.schedule_switch)
             private val more: ImageButton = itemView.findViewById(R.id.schedule_more)
 
@@ -1061,6 +1085,16 @@ class ScheduleListActivity : BaseActivity() {
                     builtinBadge.visibility = View.GONE
                 }
 
+                val primary = ContextCompat.getColor(ctx, R.color.home_primary)
+                runNow.setTextColor(primary)
+                runNow.backgroundTintList =
+                    ColorStateList.valueOf(ColorUtils.setAlphaComponent(primary, 26))
+                runNow.contentDescription = ctx.getString(
+                    R.string.schedule_run_now_content_description,
+                    name.text,
+                )
+                runNow.setOnClickListener { onRunNow(routine) }
+
                 tintSwitch(switch)
                 switch.contentDescription = ctx.getString(
                     R.string.schedule_toggle_content_description,
@@ -1093,6 +1127,7 @@ class ScheduleListActivity : BaseActivity() {
 
     private companion object {
         private const val REQUEST_LOCATION = 4201
+        private const val MENU_RUN_NOW = 0
         private const val MENU_EDIT = 1
         private const val MENU_DELETE = 2
         private const val DAY_MS = 86_400_000L

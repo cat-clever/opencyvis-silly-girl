@@ -177,7 +177,9 @@ class ControlPanelActivity : BaseActivity() {
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var drawerPanel: View
     private lateinit var drawerSearch: EditText
+    private lateinit var drawerSourceFilters: LinearLayout
     private lateinit var drawerEmpty: TextView
+    private var drawerConversations: List<ConversationEntity> = emptyList()
     private lateinit var drawerFooterNormal: View
     private lateinit var drawerFooterManage: View
     private lateinit var btnDrawerSelectAll: TextView
@@ -1581,6 +1583,7 @@ class ControlPanelActivity : BaseActivity() {
         drawerLayout = findViewById(R.id.drawer_layout)
         drawerPanel = findViewById(R.id.drawer_panel)
         drawerSearch = findViewById(R.id.edit_drawer_search)
+        drawerSourceFilters = findViewById(R.id.container_drawer_source_filters)
         drawerEmpty = findViewById(R.id.text_drawer_empty)
         drawerFooterNormal = findViewById(R.id.drawer_footer_normal)
         drawerFooterManage = findViewById(R.id.drawer_footer_manage)
@@ -1680,14 +1683,31 @@ class ControlPanelActivity : BaseActivity() {
             }
         })
 
+        renderDrawerSourceFilters()
         loadDrawerHistory()
+    }
+
+    private fun renderDrawerSourceFilters() {
+        ConversationSourceTag.renderFilterPills(
+            context = this,
+            container = drawerSourceFilters,
+            conversations = drawerConversations,
+            selectedSource = drawerHistoryAdapter.getSourceFilter(),
+            onSelect = { selected ->
+                drawerHistoryAdapter.setSourceFilter(selected)
+                renderDrawerSourceFilters()
+                updateDrawerEmpty()
+            },
+        )
     }
 
     private fun loadDrawerHistory() {
         scope.launch {
             val conversations = historyRepo.getAllConversations()
             withContext(Dispatchers.Main) {
+                drawerConversations = conversations
                 drawerHistoryAdapter.submitList(conversations)
+                renderDrawerSourceFilters()
                 updateDrawerEmpty()
             }
         }

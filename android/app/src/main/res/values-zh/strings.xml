@@ -795,6 +795,16 @@
     <string name="conversation_rail_cd">对话进度</string>
     <string name="conversation_rail_image">图片</string>
     <string name="conversation_rail_count">%1$d / %2$d</string>
+    <string name="conversation_source_filter_all">全部</string>
+    <string name="conversation_source_local">本机</string>
+    <string name="conversation_source_telegram">TG</string>
+    <string name="conversation_source_qq">QQ</string>
+    <string name="conversation_source_feishu">飞书</string>
+    <string name="conversation_source_dingtalk">钉钉</string>
+    <string name="conversation_source_notification">自动转发</string>
+    <string name="conversation_source_notification_short">转发</string>
+    <string name="conversation_source_scheduled">自动任务</string>
+    <string name="conversation_source_scheduled_short">任务</string>
     <string name="home_cd_send">发送</string>
     <string name="home_cd_voice_input">语音输入</string>
     <string name="home_cd_stop_listening">停止录音</string>
@@ -1042,6 +1052,9 @@
     <string name="schedule_delete_title">删除任务</string>
     <string name="schedule_delete_message">删除「%s」？这会同时移除该例行任务和定时计划。</string>
     <string name="schedule_delete_confirm">删除</string>
+    <string name="schedule_run_now">立即执行</string>
+    <string name="schedule_run_now_started">已开始执行「%s」</string>
+    <string name="schedule_run_now_content_description">立即执行「%s」</string>
     <string name="schedule_edit_action">编辑</string>
     <string name="schedule_delete_action">删除</string>
     <string name="schedule_more">更多操作</string>

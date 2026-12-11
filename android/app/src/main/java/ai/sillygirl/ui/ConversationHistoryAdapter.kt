@@ -30,12 +30,33 @@ class ConversationHistoryAdapter(
         data class Item(val conversation: ConversationEntity) : ListItem()
     }
 
+    private var allConversations: List<ConversationEntity> = emptyList()
+    private var sourceFilter: String? = null
     private val items = mutableListOf<ListItem>()
 
     fun submitList(conversations: List<ConversationEntity>) {
+        allConversations = conversations
+        rebuild()
+    }
+
+    fun setSourceFilter(source: String?) {
+        val next = source?.let { ConversationEntity.normalizeSource(it) }
+        if (next == sourceFilter) return
+        sourceFilter = next
+        rebuild()
+    }
+
+    fun getSourceFilter(): String? = sourceFilter
+
+    private fun rebuild() {
+        val visible = if (sourceFilter == null) {
+            allConversations
+        } else {
+            allConversations.filter { ConversationEntity.normalizeSource(it.source) == sourceFilter }
+        }
         items.clear()
-        val pinned = conversations.filter { it.pinned }.sortedByDescending { it.updatedAt }
-        val rest = conversations.filterNot { it.pinned }
+        val pinned = visible.filter { it.pinned }.sortedByDescending { it.updatedAt }
+        val rest = visible.filterNot { it.pinned }
         if (pinned.isNotEmpty()) {
             items.add(ListItem.Header(context.getString(R.string.conversation_pinned_section)))
             pinned.forEach { items.add(ListItem.Item(it)) }
@@ -49,6 +70,7 @@ class ConversationHistoryAdapter(
     }
 
     fun removeConversation(convId: Long) {
+        allConversations = allConversations.filterNot { it.id == convId }
         val idx = items.indexOfFirst { it is ListItem.Item && it.conversation.id == convId }
         if (idx < 0) return
         items.removeAt(idx)
@@ -93,12 +115,14 @@ class ConversationHistoryAdapter(
 
     inner class ItemViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val title: TextView = itemView.findViewById(R.id.text_title)
+        private val sourceTag: TextView = itemView.findViewById(R.id.text_source_tag)
         private val subtitle: TextView = itemView.findViewById(R.id.text_subtitle)
         private val status: TextView = itemView.findViewById(R.id.text_status)
         private val pin: ImageView = itemView.findViewById(R.id.image_pin)
 
         fun bind(conv: ConversationEntity) {
             title.text = conv.title
+            ConversationSourceTag.bindBadge(sourceTag, conv.source)
             subtitle.text = formatTime(conv.updatedAt)
             status.text = statusIcon(conv.status)
             pin.visibility = if (conv.pinned) View.VISIBLE else View.GONE

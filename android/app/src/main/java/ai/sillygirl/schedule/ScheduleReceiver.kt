@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import ai.sillygirl.AgentService
 import ai.sillygirl.db.AppDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,20 +32,7 @@ class ScheduleReceiver : BroadcastReceiver() {
                     return@launch
                 }
 
-                val instrResId = context.resources.getIdentifier(
-                    routine.instruction, "string", context.packageName
-                )
-                val instruction = if (instrResId != 0) {
-                    context.getString(instrResId)
-                } else {
-                    routine.instruction
-                }
-
-                val serviceIntent = Intent(context, AgentService::class.java).apply {
-                    action = "ai.sillygirl.START_SCHEDULED"
-                    putExtra("instruction", instruction)
-                    putExtra("routine_id", routineId)
-                }
+                val serviceIntent = ScheduleManager.buildStartScheduledIntent(context, routine)
                 context.startForegroundService(serviceIntent)
 
                 val now = System.currentTimeMillis()

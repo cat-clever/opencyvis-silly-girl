@@ -3,6 +3,7 @@ package ai.sillygirl.remoteim
 import android.util.Log
 import ai.sillygirl.AgentService
 import ai.sillygirl.config.ConfigRepository
+import ai.sillygirl.db.ConversationEntity
 import ai.sillygirl.engine.AgentState
 import ai.sillygirl.engine.StepResult
 import kotlinx.coroutines.CancellationException
@@ -191,6 +192,7 @@ class ImAgentBridge(
             conversationId = resumeConvId,
             reasoningEffortOverride = config.imReasoningEffort ?: config.reasoningEffort,
             permissionModeOverride = config.imPermissionMode ?: config.permissionMode,
+            source = ConversationEntity.normalizeSource(channelId),
             onConversationResolved = { convId ->
                 if (channelId != null) {
                     config.setImChannelConversationId(channelId, convId)
@@ -206,21 +208,25 @@ class ImAgentBridge(
                     _state.value = null
                     return@collect
                 }
+                val suppressImMirror =
+                    svc.currentTaskSource == ConversationEntity.SOURCE_NOTIFICATION
                 launch {
                     engine.state.collect { st ->
                         _state.value = st
-                        onStateChanged(st)
+                        if (!suppressImMirror) onStateChanged(st)
                     }
                 }
                 launch {
                     engine.stepResults.collect { result ->
-                        onStepResult(result)
+                        if (!suppressImMirror) onStepResult(result)
                     }
                 }
                 launch {
                     engine.stepScreenshots.collect { shot ->
                         // The frame may also be emitted for the in-app chat.
-                        if (config.imSendStepScreenshots) onStepScreenshot(shot.bytes)
+                        if (!suppressImMirror && config.imSendStepScreenshots) {
+                            onStepScreenshot(shot.bytes)
+                        }
                     }
                 }
             }

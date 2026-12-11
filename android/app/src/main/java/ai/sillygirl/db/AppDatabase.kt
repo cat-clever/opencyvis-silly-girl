@@ -153,6 +153,35 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
+                    "ALTER TABLE conversations ADD COLUMN source TEXT NOT NULL DEFAULT 'local'"
+                )
+                db.execSQL(
+                    """
+                    UPDATE conversations
+                    SET source = 'notification'
+                    WHERE title LIKE '[Notification Event]%'
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE conversations
+                    SET source = (
+                        SELECT m.source FROM chat_messages m
+                        WHERE m.conversationId = conversations.id AND m.source != 'local'
+                        ORDER BY m.timestamp ASC LIMIT 1
+                    )
+                    WHERE source = 'local' AND EXISTS (
+                        SELECT 1 FROM chat_messages m
+                        WHERE m.conversationId = conversations.id AND m.source != 'local'
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `openvpn_profiles` (
                         `id` TEXT NOT NULL,
@@ -196,11 +225,6 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     """.trimIndent()
                 )
-            }
-        }
-
-        val MIGRATION_10_11 = object : Migration(10, 11) {
-            override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `proxy_subscriptions` (

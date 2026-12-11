@@ -93,6 +93,7 @@ class BundledSkillsTest {
         assertTrue(body.contains("send_remote_im"))
         assertTrue(body.contains("notify_user"))
         assertTrue(body.contains("微信") || body.contains("社交"))
+        assertTrue(body.contains("不要再调用 `send_remote_im`"))
     }
 
     @Test
