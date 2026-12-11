@@ -22,6 +22,7 @@ data class ActiveSelectionState(
     val groupSelections: Map<String, String> = emptyMap(),
     val debugLogEnabled: Boolean = false,
     val autoReconnect: Boolean = false,
+    val delayTestUrl: String = DEFAULT_DELAY_TEST_URL,
     val bypassCn: Boolean = true,
     val openVpnGlobalWhenSolo: Boolean = false,
 ) {
@@ -29,6 +30,8 @@ data class ActiveSelectionState(
         get() = !selectedProxyId.isNullOrBlank() || !selectedSubscriptionId.isNullOrBlank()
 
     companion object {
+        const val DEFAULT_DELAY_TEST_URL = "https://www.gstatic.com/generate_204"
+
         val DEFAULT_INTERNAL_CIDRS = listOf(
             "10.0.0.0/8",
             "172.16.0.0/12",
@@ -122,6 +125,11 @@ class ProxyPreferences(context: Context) {
 
     fun setAutoReconnect(enabled: Boolean) = update { it.copy(autoReconnect = enabled) }
 
+    fun setDelayTestUrl(url: String) = update {
+        val clean = url.trim().ifBlank { ActiveSelectionState.DEFAULT_DELAY_TEST_URL }
+        it.copy(delayTestUrl = clean)
+    }
+
     private fun readFromDisk(): ActiveSelectionState {
         val file = stateFile
         if (!file.exists()) return ActiveSelectionState()
@@ -165,6 +173,8 @@ class ProxyPreferences(context: Context) {
                 groupSelections = groupSelections,
                 debugLogEnabled = json.optBoolean("debugLogEnabled", false),
                 autoReconnect = json.optBoolean("autoReconnect", false),
+                delayTestUrl = json.optString("delayTestUrl", ActiveSelectionState.DEFAULT_DELAY_TEST_URL)
+                    .ifBlank { ActiveSelectionState.DEFAULT_DELAY_TEST_URL },
                 bypassCn = json.optBoolean("bypassCn", true),
                 openVpnGlobalWhenSolo = json.optBoolean("openVpnGlobalWhenSolo", false),
             )
@@ -185,6 +195,7 @@ class ProxyPreferences(context: Context) {
             put("groupSelections", JSONObject(value.groupSelections))
             put("debugLogEnabled", value.debugLogEnabled)
             put("autoReconnect", value.autoReconnect)
+            put("delayTestUrl", value.delayTestUrl)
             put("bypassCn", value.bypassCn)
             put("openVpnGlobalWhenSolo", value.openVpnGlobalWhenSolo)
         }

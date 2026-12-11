@@ -1773,4 +1773,11 @@
     <string name="proxy_logs_empty">暂无日志。请开启「代理调试日志」并点击连接以捕获排查信息。</string>
     <string name="proxy_logs_clear">清空</string>
     <string name="proxy_logs_cleared">日志已清空</string>
+
+    <string name="proxy_action_test_delay">测试延迟</string>
+    <string name="proxy_delay_testing">正在测试真实延迟…</string>
+    <string name="proxy_delay_timeout">超时</string>
+    <string name="proxy_delay_need_connect">请先连接 VPN 后再测试真实延迟</string>
+    <string name="proxy_delay_url_title">延迟测试网址</string>
+    <string name="proxy_delay_url_reset">恢复默认</string>
 </resources>

@@ -310,9 +310,12 @@ object ConfigSynthesizer {
         sb.appendLine("tun:")
         sb.appendLine("  enable: true")
         sb.appendLine("  stack: mixed")
+        sb.appendLine("  inet4-address:")
+        sb.appendLine("    - 172.19.0.1/30")
         sb.appendLine("  dns-hijack:")
         sb.appendLine("    - any:53")
         sb.appendLine("  auto-route: false")
+        sb.appendLine("  auto-redirect: false")
         sb.appendLine("  auto-detect-interface: false")
     }
 

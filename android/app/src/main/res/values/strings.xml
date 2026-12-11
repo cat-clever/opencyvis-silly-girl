@@ -1817,4 +1817,11 @@
     <string name="proxy_logs_empty">No logs yet. Enable Debug Logging and connect to capture logs.</string>
     <string name="proxy_logs_clear">Clear</string>
     <string name="proxy_logs_cleared">Logs cleared</string>
+
+    <string name="proxy_action_test_delay">Test Delay</string>
+    <string name="proxy_delay_testing">Testing real latency…</string>
+    <string name="proxy_delay_timeout">Timeout</string>
+    <string name="proxy_delay_need_connect">Connect VPN first to run real latency test</string>
+    <string name="proxy_delay_url_title">Latency Test URL</string>
+    <string name="proxy_delay_url_reset">Reset Default</string>
 </resources>

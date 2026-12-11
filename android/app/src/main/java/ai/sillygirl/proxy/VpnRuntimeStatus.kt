@@ -34,8 +34,21 @@ data class VpnRuntimeStatus(
     val uploadTotalBytes: Long = 0L,
     val downloadTotalBytes: Long = 0L,
     val proxyGroupsJson: String = "[]",
+    val nodeDelaysJson: String = "{}",
     val updatedAt: Long = 0L,
 ) {
+    fun parseNodeDelays(): Map<String, Int> = try {
+        val obj = JSONObject(nodeDelaysJson)
+        val map = linkedMapOf<String, Int>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            map[k] = obj.optInt(k, -1)
+        }
+        map
+    } catch (_: Exception) {
+        emptyMap()
+    }
     fun parseProxyGroups(): List<ProxyGroupSnapshot> = try {
         val arr = org.json.JSONArray(proxyGroupsJson)
         List(arr.length()) { idx ->
@@ -77,6 +90,7 @@ object VpnStatusStore {
             put("uploadTotalBytes", status.uploadTotalBytes)
             put("downloadTotalBytes", status.downloadTotalBytes)
             put("proxyGroupsJson", status.proxyGroupsJson)
+            put("nodeDelaysJson", status.nodeDelaysJson)
             put("updatedAt", System.currentTimeMillis())
         }
         val target = statusFile(context)
@@ -107,6 +121,7 @@ object VpnStatusStore {
                 uploadTotalBytes = json.optLong("uploadTotalBytes", 0L),
                 downloadTotalBytes = json.optLong("downloadTotalBytes", 0L),
                 proxyGroupsJson = json.optString("proxyGroupsJson", "[]").ifBlank { "[]" },
+                nodeDelaysJson = json.optString("nodeDelaysJson", "{}").ifBlank { "{}" },
                 updatedAt = json.optLong("updatedAt", 0L),
             )
         } catch (_: Exception) {

@@ -9,6 +9,7 @@ static int call_protect(protect_fn fn, int fd) { return fn(fd); }
 import "C"
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -136,6 +137,9 @@ func StartCore(homeDir *C.char, configYaml *C.char, tunFd C.int) *C.char {
 	}
 
 	executor.ApplyConfig(cfg, true)
+	if debugLogEnabled.Load() {
+		mihomolog.SetLevel(mihomolog.DEBUG)
+	}
 	coreRunning = true
 	return nil
 }
@@ -163,6 +167,9 @@ func ReloadConfig(configYaml *C.char) *C.char {
 	}
 
 	executor.ApplyConfig(cfg, false)
+	if debugLogEnabled.Load() {
+		mihomolog.SetLevel(mihomolog.DEBUG)
+	}
 	return nil
 }
 
@@ -274,6 +281,104 @@ func SelectProxyGroup(groupName *C.char, proxyName *C.char) *C.char {
 		return C.CString(err.Error())
 	}
 	return nil
+}
+
+//export TestProxyDelay
+func TestProxyDelay(proxyName *C.char, testUrl *C.char, timeoutMs C.int) *C.char {
+	pName := C.GoString(proxyName)
+	u := C.GoString(testUrl)
+	if u == "" {
+		u = "https://www.gstatic.com/generate_204"
+	}
+	timeout := time.Duration(timeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+
+	proxies := tunnel.Proxies()
+	proxy, ok := proxies[pName]
+	if !ok {
+		return C.CString(`{"delay":-1,"error":"proxy not found"}`)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	delay, err := proxy.URLTest(ctx, u, nil)
+	if err != nil {
+		payload, _ := json.Marshal(map[string]any{
+			"name":  pName,
+			"delay": -1,
+			"error": err.Error(),
+		})
+		return C.CString(string(payload))
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"name":  pName,
+		"delay": int(delay),
+	})
+	return C.CString(string(payload))
+}
+
+//export TestGroupDelays
+func TestGroupDelays(groupName *C.char, testUrl *C.char, timeoutMs C.int) *C.char {
+	gName := C.GoString(groupName)
+	u := C.GoString(testUrl)
+	if u == "" {
+		u = "https://www.gstatic.com/generate_204"
+	}
+	timeout := time.Duration(timeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+
+	proxies := tunnel.Proxies()
+	groupProxy, ok := proxies[gName]
+	if !ok {
+		return C.CString("{}")
+	}
+	sel, ok := groupProxy.Adapter().(*outboundgroup.Selector)
+	if !ok {
+		return C.CString("{}")
+	}
+
+	members := sel.GetProxies(false)
+	results := make(map[string]int, len(members))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8)
+
+	for _, member := range members {
+		m := member
+		name := m.Name()
+		if name == "DIRECT" || name == "REJECT" || name == "PASS" {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			delay, err := m.URLTest(ctx, u, nil)
+			mu.Lock()
+			if err != nil {
+				results[name] = -1
+			} else {
+				results[name] = int(delay)
+			}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+
+	bytes, err := json.Marshal(results)
+	if err != nil {
+		return C.CString("{}")
+	}
+	return C.CString(string(bytes))
 }
 
 //export FreeCString

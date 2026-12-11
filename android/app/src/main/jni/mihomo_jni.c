@@ -21,6 +21,8 @@ typedef char* (*get_traffic_stats_fn)(void);
 typedef char* (*get_core_version_fn)(void);
 typedef char* (*get_proxy_groups_fn)(void);
 typedef char* (*select_proxy_group_fn)(const char* groupName, const char* proxyName);
+typedef char* (*test_proxy_delay_fn)(const char* proxyName, const char* testUrl, int timeoutMs);
+typedef char* (*test_group_delays_fn)(const char* groupName, const char* testUrl, int timeoutMs);
 typedef void (*set_debug_log_enabled_fn)(int enabled);
 typedef void (*free_cstring_fn)(char* ptr);
 
@@ -35,6 +37,8 @@ static get_traffic_stats_fn g_get_traffic_stats = NULL;
 static get_core_version_fn g_get_core_version = NULL;
 static get_proxy_groups_fn g_get_proxy_groups = NULL;
 static select_proxy_group_fn g_select_proxy_group = NULL;
+static test_proxy_delay_fn g_test_proxy_delay = NULL;
+static test_group_delays_fn g_test_group_delays = NULL;
 static set_debug_log_enabled_fn g_set_debug_log_enabled = NULL;
 static free_cstring_fn g_free_cstring = NULL;
 
@@ -60,6 +64,8 @@ static int ensure_library_loaded_locked(void) {
     g_get_core_version = (get_core_version_fn) dlsym(g_lib_handle, "GetCoreVersion");
     g_get_proxy_groups = (get_proxy_groups_fn) dlsym(g_lib_handle, "GetProxyGroups");
     g_select_proxy_group = (select_proxy_group_fn) dlsym(g_lib_handle, "SelectProxyGroup");
+    g_test_proxy_delay = (test_proxy_delay_fn) dlsym(g_lib_handle, "TestProxyDelay");
+    g_test_group_delays = (test_group_delays_fn) dlsym(g_lib_handle, "TestGroupDelays");
     g_set_debug_log_enabled = (set_debug_log_enabled_fn) dlsym(g_lib_handle, "SetDebugLogEnabled");
     g_free_cstring = (free_cstring_fn) dlsym(g_lib_handle, "FreeCString");
 
@@ -353,4 +359,68 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeSetDebugLogEnabled(
     if (ok && fn != NULL) {
         fn(enabled == JNI_TRUE ? 1 : 0);
     }
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_sillygirl_proxy_MihomoNative_nativeTestProxyDelay(
+    JNIEnv* env,
+    jobject thiz,
+    jstring proxyName,
+    jstring testUrl,
+    jint timeoutMs
+) {
+    (void) thiz;
+    pthread_mutex_lock(&g_lib_mutex);
+    test_proxy_delay_fn fn = g_test_proxy_delay;
+    pthread_mutex_unlock(&g_lib_mutex);
+
+    if (fn == NULL) {
+        return (*env)->NewStringUTF(env, "{\"delay\":-1,\"error\":\"not supported\"}");
+    }
+    const char* c_proxy = (*env)->GetStringUTFChars(env, proxyName, NULL);
+    const char* c_url = (*env)->GetStringUTFChars(env, testUrl, NULL);
+
+    char* raw = fn(c_proxy, c_url, (int) timeoutMs);
+
+    (*env)->ReleaseStringUTFChars(env, proxyName, c_proxy);
+    (*env)->ReleaseStringUTFChars(env, testUrl, c_url);
+
+    if (raw == NULL) {
+        return (*env)->NewStringUTF(env, "{\"delay\":-1}");
+    }
+    jstring result = (*env)->NewStringUTF(env, raw);
+    release_go_string(raw);
+    return result;
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_sillygirl_proxy_MihomoNative_nativeTestGroupDelays(
+    JNIEnv* env,
+    jobject thiz,
+    jstring groupName,
+    jstring testUrl,
+    jint timeoutMs
+) {
+    (void) thiz;
+    pthread_mutex_lock(&g_lib_mutex);
+    test_group_delays_fn fn = g_test_group_delays;
+    pthread_mutex_unlock(&g_lib_mutex);
+
+    if (fn == NULL) {
+        return (*env)->NewStringUTF(env, "{}");
+    }
+    const char* c_group = (*env)->GetStringUTFChars(env, groupName, NULL);
+    const char* c_url = (*env)->GetStringUTFChars(env, testUrl, NULL);
+
+    char* raw = fn(c_group, c_url, (int) timeoutMs);
+
+    (*env)->ReleaseStringUTFChars(env, groupName, c_group);
+    (*env)->ReleaseStringUTFChars(env, testUrl, c_url);
+
+    if (raw == NULL) {
+        return (*env)->NewStringUTF(env, "{}");
+    }
+    jstring result = (*env)->NewStringUTF(env, raw);
+    release_go_string(raw);
+    return result;
 }

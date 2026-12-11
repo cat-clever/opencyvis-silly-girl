@@ -43,8 +43,11 @@ class DualProxyVpnService : VpnService() {
         const val ACTION_RELOAD = "ai.sillygirl.proxy.ACTION_RELOAD"
         const val ACTION_STOP = "ai.sillygirl.proxy.ACTION_STOP"
         const val ACTION_SELECT_GROUP = "ai.sillygirl.proxy.ACTION_SELECT_GROUP"
+        const val ACTION_TEST_GROUP_DELAYS = "ai.sillygirl.proxy.ACTION_TEST_GROUP_DELAYS"
+        const val ACTION_TEST_PROXY_DELAY = "ai.sillygirl.proxy.ACTION_TEST_PROXY_DELAY"
         const val EXTRA_GROUP_NAME = "group_name"
         const val EXTRA_PROXY_NAME = "proxy_name"
+        const val EXTRA_TEST_URL = "test_url"
 
         fun start(context: Context) {
             val intent = Intent(context, DualProxyVpnService::class.java).setAction(ACTION_START)
@@ -61,6 +64,22 @@ class DualProxyVpnService : VpnService() {
                 .setAction(ACTION_SELECT_GROUP)
                 .putExtra(EXTRA_GROUP_NAME, groupName)
                 .putExtra(EXTRA_PROXY_NAME, proxyName)
+            context.startService(intent)
+        }
+
+        fun testGroupDelays(context: Context, groupName: String, testUrl: String) {
+            val intent = Intent(context, DualProxyVpnService::class.java)
+                .setAction(ACTION_TEST_GROUP_DELAYS)
+                .putExtra(EXTRA_GROUP_NAME, groupName)
+                .putExtra(EXTRA_TEST_URL, testUrl)
+            context.startService(intent)
+        }
+
+        fun testProxyDelay(context: Context, proxyName: String, testUrl: String) {
+            val intent = Intent(context, DualProxyVpnService::class.java)
+                .setAction(ACTION_TEST_PROXY_DELAY)
+                .putExtra(EXTRA_PROXY_NAME, proxyName)
+                .putExtra(EXTRA_TEST_URL, testUrl)
             context.startService(intent)
         }
 
@@ -132,6 +151,32 @@ class DualProxyVpnService : VpnService() {
                                 proxyGroupsJson = groupsJson,
                             )
                         )
+                    }
+                }
+                return START_STICKY
+            }
+            ACTION_TEST_GROUP_DELAYS -> {
+                val g = intent.getStringExtra(EXTRA_GROUP_NAME).orEmpty()
+                val u = intent.getStringExtra(EXTRA_TEST_URL)
+                    ?: ProxyPreferences(this).current().delayTestUrl
+                if (isConnected && g.isNotBlank()) {
+                    serviceScope.launch {
+                        ProxyLogStore.append(this@DualProxyVpnService, "INFO", "Testing group [$g] delays via $u")
+                        val delays = MihomoNative.testGroupDelays(g, u, 5000)
+                        mergeAndPublishDelays(delays)
+                    }
+                }
+                return START_STICKY
+            }
+            ACTION_TEST_PROXY_DELAY -> {
+                val p = intent.getStringExtra(EXTRA_PROXY_NAME).orEmpty()
+                val u = intent.getStringExtra(EXTRA_TEST_URL)
+                    ?: ProxyPreferences(this).current().delayTestUrl
+                if (isConnected && p.isNotBlank()) {
+                    serviceScope.launch {
+                        ProxyLogStore.append(this@DualProxyVpnService, "INFO", "Testing proxy [$p] delay via $u")
+                        val delay = MihomoNative.testProxyDelay(p, u, 5000)
+                        mergeAndPublishDelays(mapOf(p to delay))
                     }
                 }
                 return START_STICKY
@@ -370,6 +415,18 @@ class DualProxyVpnService : VpnService() {
         stopSelf()
     }
 
+    private fun mergeAndPublishDelays(newDelays: Map<String, Int>) {
+        if (newDelays.isEmpty()) return
+        val cur = VpnStatusStore.read(this)
+        val merged = cur.parseNodeDelays().toMutableMap()
+        merged.putAll(newDelays)
+        val json = org.json.JSONObject()
+        for ((k, v) in merged) {
+            json.put(k, v)
+        }
+        VpnStatusStore.write(this, cur.copy(nodeDelaysJson = json.toString()))
+    }
+
     private fun applySavedGroupSelections(selections: Map<String, String>) {
         for ((group, node) in selections) {
             val err = MihomoNative.selectProxyGroup(group, node)
@@ -396,6 +453,7 @@ class DualProxyVpnService : VpnService() {
                 if (!isConnected) break
                 val stats = MihomoNative.getTrafficStats()
                 val groupsJson = MihomoNative.getProxyGroupsJson()
+                val prevDelaysJson = VpnStatusStore.read(this@DualProxyVpnService).nodeDelaysJson
                 VpnStatusStore.write(
                     this@DualProxyVpnService,
                     VpnRuntimeStatus(
@@ -407,6 +465,7 @@ class DualProxyVpnService : VpnService() {
                         uploadTotalBytes = stats.uploadTotalBytes,
                         downloadTotalBytes = stats.downloadTotalBytes,
                         proxyGroupsJson = groupsJson,
+                        nodeDelaysJson = prevDelaysJson,
                     )
                 )
             }

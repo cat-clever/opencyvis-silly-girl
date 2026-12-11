@@ -59,7 +59,7 @@ for ABI in $ABIS; do
     GOARCH="$GOARCH" \
     CC="$CC_BIN" \
     go build \
-        -tags "with_gvisor" \
+        -tags "with_gvisor,cmfa" \
         -trimpath \
         -ldflags "-s -w -checklinkname=0 -X 'github.com/metacubex/mihomo/constant.Version=${MIHOMO_VERSION}'" \
         -buildmode=c-shared \

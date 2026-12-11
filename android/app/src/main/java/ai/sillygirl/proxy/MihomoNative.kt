@@ -137,6 +137,27 @@ object MihomoNative {
             .onFailure { Log.w(TAG, "nativeSetDebugLogEnabled failed: ${it.message}") }
     }
 
+    fun testProxyDelay(proxyName: String, testUrl: String, timeoutMs: Int = 5000): Int {
+        if (!jniLoaded) return -1
+        val raw = runCatching { nativeTestProxyDelay(proxyName, testUrl, timeoutMs) }.getOrNull() ?: return -1
+        return runCatching { JSONObject(raw).optInt("delay", -1) }.getOrDefault(-1)
+    }
+
+    fun testGroupDelays(groupName: String, testUrl: String, timeoutMs: Int = 5000): Map<String, Int> {
+        if (!jniLoaded) return emptyMap()
+        val raw = runCatching { nativeTestGroupDelays(groupName, testUrl, timeoutMs) }.getOrNull() ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = linkedMapOf<String, Int>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                map[k] = obj.optInt(k, -1)
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
     private external fun nativeIsCoreAvailable(): Boolean
     private external fun nativeGetCoreVersion(): String
     private external fun nativeInitProtectCallback(): Boolean
@@ -148,4 +169,6 @@ object MihomoNative {
     private external fun nativeGetProxyGroups(): String?
     private external fun nativeSelectProxyGroup(groupName: String, proxyName: String): String?
     private external fun nativeSetDebugLogEnabled(enabled: Boolean)
+    private external fun nativeTestProxyDelay(proxyName: String, testUrl: String, timeoutMs: Int): String?
+    private external fun nativeTestGroupDelays(groupName: String, testUrl: String, timeoutMs: Int): String?
 }
