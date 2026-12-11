@@ -214,24 +214,6 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeStartCore(
     return result;
 }
 
-JNIEXPORT void JNICALL
-Java_ai_sillygirl_proxy_MihomoNative_nativeSetDebugLogEnabled(
-    JNIEnv* env,
-    jobject thiz,
-    jboolean enabled
-) {
-    (void) env;
-    (void) thiz;
-    pthread_mutex_lock(&g_lib_mutex);
-    int ok = ensure_library_loaded_locked();
-    set_debug_log_enabled_fn fn = g_set_debug_log_enabled;
-    pthread_mutex_unlock(&g_lib_mutex);
-
-    if (ok && fn != NULL) {
-        fn(enabled == JNI_TRUE ? 1 : 0);
-    }
-}
-
 JNIEXPORT jstring JNICALL
 Java_ai_sillygirl_proxy_MihomoNative_nativeReloadConfig(
     JNIEnv* env,
@@ -258,24 +240,6 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeReloadConfig(
     jstring result = (*env)->NewStringUTF(env, err);
     release_go_string(err);
     return result;
-}
-
-JNIEXPORT void JNICALL
-Java_ai_sillygirl_proxy_MihomoNative_nativeSetDebugLogEnabled(
-    JNIEnv* env,
-    jobject thiz,
-    jboolean enabled
-) {
-    (void) env;
-    (void) thiz;
-    pthread_mutex_lock(&g_lib_mutex);
-    int ok = ensure_library_loaded_locked();
-    set_debug_log_enabled_fn fn = g_set_debug_log_enabled;
-    pthread_mutex_unlock(&g_lib_mutex);
-
-    if (ok && fn != NULL) {
-        fn(enabled == JNI_TRUE ? 1 : 0);
-    }
 }
 
 JNIEXPORT void JNICALL
