@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 """
-Prepares a Go `-overlay` JSON patching mihomo's `transport/openvpn` package to
-auto-adapt `comp-lzo` / `compress` framing from server `PUSH_REPLY`, matching
-official OpenVPN client behavior.
+Patches a temporary copy of mihomo's `transport/openvpn` package to auto-adapt
+`comp-lzo` / `compress` framing from server `PUSH_REPLY`, matching official
+OpenVPN client behavior.
 
 Auto-disables itself as soon as upstream mihomo adds native support for pushed
 `comp-lzo` / `compress` directives in `transport/openvpn/push.go`.
+
+Usage:
+    prepare_openvpn_complzo_overlay.py <mihomo_mod_dir> <tmp_dir>
+
+Outputs `<tmp_dir>/mihomo` to stdout when a patched module copy is created
+(for use via `GOWORK`), or outputs nothing when skipped (upstream already fixed).
 """
 
-import json
 import os
+import shutil
+import stat
 import sys
 
 
@@ -25,6 +32,15 @@ def patch_once(content: str, target: str, replacement: str, label: str) -> str:
     return content.replace(target, replacement, 1)
 
 
+def make_writable(path: str) -> None:
+    for root, dirs, files in os.walk(path):
+        os.chmod(root, os.stat(root).st_mode | stat.S_IWUSR)
+        for name in files:
+            fp = os.path.join(root, name)
+            if not os.path.islink(fp):
+                os.chmod(fp, os.stat(fp).st_mode | stat.S_IWUSR)
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         log("usage: prepare_openvpn_complzo_overlay.py <mihomo_mod_dir> <tmp_dir>")
@@ -37,7 +53,7 @@ def main() -> int:
     client_src_path = os.path.join(mihomo_dir, "transport", "openvpn", "client.go")
 
     if not os.path.isfile(push_src_path) or not os.path.isfile(client_src_path):
-        log("transport/openvpn sources not found; skipping overlay patch.")
+        log("transport/openvpn sources not found; skipping patch.")
         return 0
 
     with open(push_src_path, "r", encoding="utf-8") as f:
@@ -174,30 +190,20 @@ def main() -> int:
             "client.go mergePushReply",
         )
     except ValueError as err:
-        log(f"Upstream code changed ({err}); skipping overlay patch so build stays clean.")
+        log(f"Upstream code changed ({err}); skipping patch so build stays clean.")
         return 0
 
-    os.makedirs(tmp_dir, exist_ok=True)
-    push_out = os.path.join(tmp_dir, "push.go")
-    client_out = os.path.join(tmp_dir, "client.go")
-    overlay_path = os.path.join(tmp_dir, "overlay.json")
+    patched_mod_dir = os.path.join(tmp_dir, "mihomo")
+    shutil.copytree(mihomo_dir, patched_mod_dir, symlinks=True)
+    make_writable(patched_mod_dir)
 
-    with open(push_out, "w", encoding="utf-8") as f:
+    with open(os.path.join(patched_mod_dir, "transport", "openvpn", "push.go"), "w", encoding="utf-8") as f:
         f.write(push_patched)
-    with open(client_out, "w", encoding="utf-8") as f:
+    with open(os.path.join(patched_mod_dir, "transport", "openvpn", "client.go"), "w", encoding="utf-8") as f:
         f.write(client_patched)
 
-    overlay = {
-        "Replace": {
-            push_src_path: push_out,
-            client_src_path: client_out,
-        }
-    }
-    with open(overlay_path, "w", encoding="utf-8") as f:
-        json.dump(overlay, f, indent=2)
-
-    log(f"Prepared auto-comp-lzo overlay for mihomo at {overlay_path}")
-    print(overlay_path)
+    log(f"Prepared patched mihomo module copy at {patched_mod_dir}")
+    print(patched_mod_dir)
     return 0
 
 

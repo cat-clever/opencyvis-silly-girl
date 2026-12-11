@@ -33,11 +33,15 @@ echo "Resolved mihomo version: $MIHOMO_VERSION"
 
 OVERLAY_TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$OVERLAY_TMP_DIR"' EXIT
-OVERLAY_FLAGS=()
+MODFILE_FLAGS=()
 if [ -n "$MIHOMO_DIR" ] && [ -f "$SCRIPT_DIR/patches/prepare_openvpn_complzo_overlay.py" ] && command -v python3 >/dev/null 2>&1; then
-    OVERLAY_JSON="$(python3 "$SCRIPT_DIR/patches/prepare_openvpn_complzo_overlay.py" "$MIHOMO_DIR" "$OVERLAY_TMP_DIR" || true)"
-    if [ -n "$OVERLAY_JSON" ] && [ -f "$OVERLAY_JSON" ]; then
-        OVERLAY_FLAGS=(-overlay "$OVERLAY_JSON")
+    PATCHED_MIHOMO_DIR="$(python3 "$SCRIPT_DIR/patches/prepare_openvpn_complzo_overlay.py" "$MIHOMO_DIR" "$OVERLAY_TMP_DIR" || true)"
+    if [ -n "$PATCHED_MIHOMO_DIR" ] && [ -d "$PATCHED_MIHOMO_DIR" ]; then
+        cp "$SCRIPT_DIR/go.mod" "$OVERLAY_TMP_DIR/go.mod"
+        [ -f "$SCRIPT_DIR/go.sum" ] && cp "$SCRIPT_DIR/go.sum" "$OVERLAY_TMP_DIR/go.sum"
+        printf '\nreplace github.com/metacubex/mihomo => %s\n' "$PATCHED_MIHOMO_DIR" >> "$OVERLAY_TMP_DIR/go.mod"
+        MODFILE_FLAGS=(-modfile="$OVERLAY_TMP_DIR/go.mod")
+        echo "Using temporary patched modfile: $OVERLAY_TMP_DIR/go.mod"
     fi
 fi
 
@@ -70,7 +74,7 @@ for ABI in $ABIS; do
     GOARCH="$GOARCH" \
     CC="$CC_BIN" \
     go build \
-        "${OVERLAY_FLAGS[@]}" \
+        ${MODFILE_FLAGS[@]+"${MODFILE_FLAGS[@]}"} \
         -tags "with_gvisor,cmfa" \
         -trimpath \
         -ldflags "-s -w -checklinkname=0 -X 'github.com/metacubex/mihomo/constant.Version=${MIHOMO_VERSION}'" \
