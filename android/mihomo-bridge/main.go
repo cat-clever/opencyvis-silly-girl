@@ -127,20 +127,21 @@ func NotifyNetworkChanged() {
 		return
 	}
 	// Close existing connections so OpenVPN / proxy UDP & TCP sessions rebuild cleanly on the new network.
-	for _, conn := range statistic.DefaultManager.Snapshot().Connections {
-		_ = conn.Close()
-	}
+	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
+		_ = c.Close()
+		return true
+	})
 }
 
 //export GetTrafficStats
 func GetTrafficStats() *C.char {
 	upSpeed, downSpeed := statistic.DefaultManager.Now()
-	snapshot := statistic.DefaultManager.Snapshot()
+	upTotal, downTotal := statistic.DefaultManager.Total()
 	payload := map[string]int64{
 		"upSpeed":   upSpeed,
 		"downSpeed": downSpeed,
-		"upTotal":   snapshot.UploadTotal,
-		"downTotal": snapshot.DownloadTotal,
+		"upTotal":   upTotal,
+		"downTotal": downTotal,
 	}
 	bytes, err := json.Marshal(payload)
 	if err != nil {
