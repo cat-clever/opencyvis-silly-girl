@@ -28,6 +28,9 @@ object MihomoNative {
     private var protectHandler: ((Int) -> Boolean)? = null
 
     init {
+        // Preload libmihomo.so into the app linker namespace when bundled so dlopen() always finds it.
+        runCatching { System.loadLibrary("mihomo") }
+            .onFailure { Log.i(TAG, "libmihomo.so preload skipped: ${it.message}") }
         try {
             System.loadLibrary("mihomo_jni")
             jniLoaded = true

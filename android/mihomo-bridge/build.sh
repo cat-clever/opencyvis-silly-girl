@@ -26,7 +26,7 @@ ABIS="${TARGET_ABIS:-arm64-v8a}"
 
 cd "$SCRIPT_DIR"
 go mod tidy
-MIHOMO_VERSION="$(awk '/github\.com\/metacubex\/mihomo[[:space:]]/{print $2; exit}' go.mod)"
+MIHOMO_VERSION="$(go list -m -f '{{.Version}}' github.com/metacubex/mihomo 2>/dev/null || true)"
 MIHOMO_VERSION="${MIHOMO_VERSION:-v1.19.29}"
 echo "Resolved mihomo version: $MIHOMO_VERSION"
 

@@ -43,6 +43,7 @@ class ProxyDashboardActivity : BaseActivity() {
     private lateinit var connectBtn: TextView
     private lateinit var speedUpText: TextView
     private lateinit var speedDownText: TextView
+    private lateinit var heroCoreVersionText: TextView
     private lateinit var coreStatusText: TextView
     private lateinit var geoIpStatusText: TextView
 
@@ -93,6 +94,7 @@ class ProxyDashboardActivity : BaseActivity() {
         connectBtn = findViewById(R.id.btn_connect_toggle)
         speedUpText = findViewById(R.id.text_speed_up)
         speedDownText = findViewById(R.id.text_speed_down)
+        heroCoreVersionText = findViewById(R.id.text_hero_core_version)
         coreStatusText = findViewById(R.id.text_core_status)
         geoIpStatusText = findViewById(R.id.text_geoip_status)
 
@@ -192,18 +194,24 @@ class ProxyDashboardActivity : BaseActivity() {
             val (available, version) = withContext(Dispatchers.IO) {
                 val ok = MihomoNative.isCoreAvailable()
                 val rawVer = if (ok) MihomoNative.getCoreVersion().trim() else ""
-                val ver = if (rawVer.isBlank() || rawVer.equals("unknown version", ignoreCase = true)) {
+                val ver = if (
+                    rawVer.isBlank() ||
+                    rawVer.equals("unknown version", ignoreCase = true) ||
+                    rawVer.contains('/')
+                ) {
                     "v1.19.29"
                 } else {
                     rawVer
                 }
                 ok to ver
             }
-            coreStatusText.text = if (available) {
+            val text = if (available) {
                 getString(R.string.proxy_core_ready, version)
             } else {
                 getString(R.string.proxy_core_missing)
             }
+            coreStatusText.text = text
+            heroCoreVersionText.text = text
         }
     }
 
