@@ -268,7 +268,6 @@ class AgentEngine(
             llmClientFactory = factory,
             parallelSemaphore = subAgentSemaphore,
             shellRunner = { command, timeoutMs ->
-                usingVm = true
                 val result = withContext(Dispatchers.IO) {
                     Sandbox.runShell(command, timeoutMs)
                 }
@@ -363,15 +362,6 @@ class AgentEngine(
      * screenshot.
      */
     private var sawNonBlankVdFrame = false
-
-    /**
-     * True once this run has executed a command in the Alpine Linux VM. The VM
-     * is headless, so its "screen" is the physical display captured through the
-     * shell path; shell/VM tasks therefore forward that screenshot instead of
-     * the virtual display's empty launcher.
-     */
-    @Volatile
-    private var usingVm = false
 
     @Volatile
     private var userResponseDeferred: CompletableDeferred<String?>? = null
@@ -630,7 +620,6 @@ class AgentEngine(
         consecutiveBlackFrames = 0
         lastNonBlackStep = 0
         sawNonBlankVdFrame = false
-        usingVm = false
 
         val skillRepoForPrompt = skillRepository
         val enabledSkillsForPrompt = if (skillRepoForPrompt != null) {
@@ -761,6 +750,7 @@ class AgentEngine(
         var prevActionType: String? = null
         var prevScreenFingerprint: ScreenFingerprint? = null
         var consecutiveUnchangedScreens = 0
+        var forwardNextStepScreenshot = false
         pendingBrowserScreenshot = null
         lastBrowserScreenshot = null
         browserContextActive = false
@@ -854,15 +844,18 @@ class AgentEngine(
                     }
                 }
 
-                // Step N's frame is the screen state *after* step N-1's action, so
-                // forwarding it is "a screenshot after each step". Step 1 is the
-                // exception: it is captured before the agent has done anything
-                // (usually a freshly created, blank launcher), so forwarding it
-                // would push an empty screenshot before the agent's first reply.
+                // Step N's frame is the screen state *after* step N-1's action.
+                // Only forward it to chat/IM when step N-1 actually operated the
+                // virtual screen (or produced a fresh browser screenshot). Non-UI
+                // steps such as memory consolidation, notes, skills, shell, or
+                // list_apps never touch the virtual display, so forwarding them
+                // would spam idle desktop screenshots.
                 // The emission itself happens below, after the optional SoM
                 // annotation, so chat images can carry element marks too.
+                val prevStepOperatedScreen = forwardNextStepScreenshot
+                forwardNextStepScreenshot = false
                 val forwardStepScreenshot =
-                    step > 1 && shouldForwardScreenshot?.invoke() == true
+                    step > 1 && prevStepOperatedScreen && shouldForwardScreenshot?.invoke() == true
 
                 if (screenshotBase64 == null) {
                     _state.value = AgentState.Error("Failed to capture screenshot")
@@ -990,28 +983,21 @@ class AgentEngine(
                 // Forward this step's frame to chat (IM). With chat marks on,
                 // the recipient gets the SoM frame instead of the raw capture.
                 if (forwardStepScreenshot) {
-                    val forwardedRaw = if (usingBrowserFrame) {
-                        screenshotBase64
+                    val forwarded = if (
+                        annotateChatFrame &&
+                        !usingBrowserFrame &&
+                        captured?.isVdFrame == true
+                    ) {
+                        somAnnotatedScreenshot ?: cursorScreenshotBase64
                     } else {
-                        resolveForwardedScreenshot(screenshotBase64, step)
+                        screenshotBase64
                     }
-                    if (forwardedRaw != null) {
-                        val forwarded = if (
-                            annotateChatFrame &&
-                            !usingBrowserFrame &&
-                            captured?.isVdFrame == true
-                        ) {
-                            somAnnotatedScreenshot ?: cursorScreenshotBase64
-                        } else {
-                            forwardedRaw
-                        }
-                        val bytes = if (forwarded === screenshotBase64 && captured?.jpegBytes != null) {
-                            captured.jpegBytes
-                        } else {
-                            android.util.Base64.decode(forwarded, android.util.Base64.DEFAULT)
-                        }
-                        _stepScreenshots.tryEmit(StepScreenshot(step, bytes))
+                    val bytes = if (forwarded === screenshotBase64 && captured?.jpegBytes != null) {
+                        captured.jpegBytes
+                    } else {
+                        android.util.Base64.decode(forwarded, android.util.Base64.DEFAULT)
                     }
+                    _stepScreenshots.tryEmit(StepScreenshot(step, bytes))
                 }
 
                 // Detect unchanged screen after side-effect action (viewTree-based)
@@ -1794,7 +1780,6 @@ class AgentEngine(
                     }
                     _state.value = AgentState.Running(step, "Running: ${command.take(80)}")
                     Log.i(TAG, "Step $step shell: ${command.take(200)}")
-                    usingVm = true
                     val shellStartedAt = System.currentTimeMillis()
                     val result = try {
                         withContext(Dispatchers.IO) {
@@ -2023,6 +2008,7 @@ class AgentEngine(
                     result.screenshotBase64?.let {
                         pendingBrowserScreenshot = it
                         lastBrowserScreenshot = it
+                        forwardNextStepScreenshot = true
                     }
 
                     val browserDebugInfo = appendTimingToDebugInfo(debugInfo, captureMs, encodeMs, llmMs, browserMs, totalMsBrowser)
@@ -2108,6 +2094,11 @@ class AgentEngine(
                 browserContextActive = false
                 if (stepResult.success) {
                     actionRepeatGuard.recordExecuted(action, screenFingerprint)
+                    if (actionType in SIDE_EFFECT_ACTIONS ||
+                        (action is Action.Wait && prevStepOperatedScreen && !usingBrowserFrame)
+                    ) {
+                        forwardNextStepScreenshot = true
+                    }
                 }
 
                 // Feed action failure back to LLM in the next iteration
@@ -2549,20 +2540,6 @@ class AgentEngine(
     }
 
     /**
-     * Pick the image forwarded to the chat/IM. Linux-VM (shell) tasks are
-     * headless: the virtual display only shows the launcher and the physical
-     * screen is unrelated to the work, so no step screenshot is forwarded.
-     * Phone-app tasks keep forwarding the virtual-display frame.
-     */
-    private fun resolveForwardedScreenshot(frameBase64: String, step: Int): String? {
-        if (usingVm) {
-            Log.i(TAG, "Step $step: skipping step screenshot (Linux VM task)")
-            return null
-        }
-        return frameBase64
-    }
-
-    /**
      * Capture the physical display through the same shell-backed path used for
      * display 0 (ScreenCapture API -> SurfaceControl -> `screencap`). Returns
      * null when the physical screen is blank too.
@@ -2871,7 +2848,6 @@ class AgentEngine(
         val timeoutSec = (action["timeout_seconds"] as? Number)?.toLong() ?: 600L
         val timeoutMs = timeoutSec.coerceIn(1L, 3600L) * 1000L
         Log.i(TAG, "Step $step parallel shell: ${command.take(200)}")
-        usingVm = true
         val result = try {
             withContext(Dispatchers.IO) { Sandbox.runShell(command, timeoutMs) }
         } catch (e: CancellationException) {

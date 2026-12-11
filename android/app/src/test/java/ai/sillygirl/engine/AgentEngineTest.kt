@@ -6,15 +6,23 @@ import ai.sillygirl.capture.ScreenCapture
 import ai.sillygirl.fixtures.FakeLlmClient
 import ai.sillygirl.fixtures.buildFailResponse
 import ai.sillygirl.fixtures.buildFinishResponse
+import ai.sillygirl.fixtures.buildNoteResponse
 import ai.sillygirl.fixtures.buildOpenAppResponse
+import ai.sillygirl.fixtures.buildRememberResponse
 import ai.sillygirl.fixtures.buildTapResponse
+import ai.sillygirl.fixtures.buildWaitResponse
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.*
@@ -26,12 +34,17 @@ class AgentEngineTest {
     @Before
     fun setUp() {
         mockkObject(ScreenCapture)
+        mockkStatic(android.util.Base64::class)
         every { ScreenCapture.captureBase64() } returns FAKE_SCREENSHOT
         every { ScreenCapture.captureBase64(any(), any()) } returns FAKE_SCREENSHOT
+        every { android.util.Base64.decode(any<String>(), any()) } answers {
+            java.util.Base64.getDecoder().decode(firstArg<String>())
+        }
     }
 
     @After
     fun tearDown() {
+        unmockkStatic(android.util.Base64::class)
         unmockkObject(ScreenCapture)
     }
 
@@ -265,6 +278,112 @@ class AgentEngineTest {
         val state = awaitTerminalError(engine, fakeLlm)
         assertEquals("the account needs manual verification", state.message)
         assertFalse(state.retryable)
+    }
+
+    @Test
+    fun `non-screen actions do not forward step screenshots`() = runTest {
+        val fakeLlm = FakeLlmClient()
+        fakeLlm.enqueue(mapOf("action_type" to "memory", "memory_action" to "list", "thought" to "listing memories"))
+        fakeLlm.enqueue(buildRememberResponse("pref", "dark", "ui", "saving preference"))
+        fakeLlm.enqueue(buildNoteResponse("consolidated", "recording note"))
+        fakeLlm.enqueue(mapOf("action_type" to "list_apps", "keyword" to "settings", "thought" to "checking apps"))
+        fakeLlm.enqueue(buildWaitResponse("idle wait"))
+        fakeLlm.enqueue(buildFinishResponse("memory organized"))
+
+        val actionExecutor = mockk<ActionExecutor>(relaxed = true)
+        coEvery { actionExecutor.execute(any(), any()) } answers {
+            val action = firstArg<Action>()
+            val step = secondArg<Int>()
+            StepResult(step, action.typeName, action.thought, true, "ok", 10L, false)
+        }
+
+        val engine = AgentEngine(
+            llmClient = fakeLlm,
+            actionExecutor = actionExecutor,
+            maxSteps = 10,
+            shouldForwardScreenshot = { true },
+        )
+        val emittedSteps = mutableListOf<Int>()
+        val collector = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            engine.stepScreenshots.collect { emittedSteps.add(it.step) }
+        }
+
+        engine.start("整理记忆")
+        awaitEngineWork(fakeLlm, engine, minRequests = 6)
+        collector.cancel()
+
+        assertTrue("Expected no step screenshots for non-screen actions, got $emittedSteps", emittedSteps.isEmpty())
+    }
+
+    @Test
+    fun `step screenshots are forwarded only after virtual screen actions`() = runTest {
+        val fakeLlm = FakeLlmClient()
+        // Step 1: memory (no screen op) -> Step 2 should NOT forward
+        fakeLlm.enqueue(mapOf("action_type" to "memory", "memory_action" to "list", "thought" to "read memory"))
+        // Step 2: open_app (screen op) -> Step 3 SHOULD forward
+        fakeLlm.enqueue(buildOpenAppResponse("Settings", "open settings"))
+        // Step 3: wait right after screen op -> Step 4 SHOULD forward
+        fakeLlm.enqueue(buildWaitResponse("wait for settings to load"))
+        // Step 4: tap (screen op) -> Step 5 SHOULD forward
+        fakeLlm.enqueue(buildTapResponse(200, 300, "tap item"))
+        // Step 5: note (non-screen op) -> Step 6 should NOT forward
+        fakeLlm.enqueue(buildNoteResponse("done reading", "take note"))
+        // Step 6: finish
+        fakeLlm.enqueue(buildFinishResponse("all done"))
+
+        val actionExecutor = mockk<ActionExecutor>(relaxed = true)
+        coEvery { actionExecutor.execute(any(), any()) } answers {
+            val action = firstArg<Action>()
+            val step = secondArg<Int>()
+            StepResult(step, action.typeName, action.thought, true, "ok", 10L, false)
+        }
+
+        val engine = AgentEngine(
+            llmClient = fakeLlm,
+            actionExecutor = actionExecutor,
+            maxSteps = 10,
+            shouldForwardScreenshot = { true },
+        )
+        val emittedSteps = mutableListOf<Int>()
+        val collector = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            engine.stepScreenshots.collect { emittedSteps.add(it.step) }
+        }
+
+        engine.start("open settings and tap item")
+        awaitEngineWork(fakeLlm, engine, minRequests = 6)
+        collector.cancel()
+
+        assertEquals(listOf(3, 4, 5), emittedSteps)
+    }
+
+    @Test
+    fun `failed virtual screen action does not forward step screenshot`() = runTest {
+        val fakeLlm = FakeLlmClient()
+        fakeLlm.enqueue(buildOpenAppResponse("NonExistentApp", "open missing app"))
+        fakeLlm.enqueue(buildFinishResponse("app not found"))
+
+        val actionExecutor = mockk<ActionExecutor>(relaxed = true)
+        coEvery { actionExecutor.execute(any(), any()) } returns StepResult(
+            step = 1, actionType = "open_app", thought = "open missing app",
+            success = false, detail = "App not found", durationMs = 10L, completed = false
+        )
+
+        val engine = AgentEngine(
+            llmClient = fakeLlm,
+            actionExecutor = actionExecutor,
+            maxSteps = 10,
+            shouldForwardScreenshot = { true },
+        )
+        val emittedSteps = mutableListOf<Int>()
+        val collector = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            engine.stepScreenshots.collect { emittedSteps.add(it.step) }
+        }
+
+        engine.start("open missing app")
+        awaitEngineWork(fakeLlm, engine, minRequests = 2)
+        collector.cancel()
+
+        assertTrue("Expected no screenshot after failed open_app, got $emittedSteps", emittedSteps.isEmpty())
     }
 
     // --- Helpers ---
