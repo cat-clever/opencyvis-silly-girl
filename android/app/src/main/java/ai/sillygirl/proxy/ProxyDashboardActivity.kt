@@ -1,0 +1,451 @@
+package ai.sillygirl.proxy
+
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.VpnService
+import android.os.Bundle
+import android.view.View
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.switchmaterial.SwitchMaterial
+import ai.sillygirl.BaseActivity
+import ai.sillygirl.R
+import ai.sillygirl.db.OpenVpnProfileEntity
+import ai.sillygirl.db.ProxyProfileEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Standalone Dual-Protocol Proxy (Proxy + OpenVPN) dashboard opened from
+ * Settings → Network & Proxy.
+ */
+class ProxyDashboardActivity : BaseActivity() {
+
+    private lateinit var repository: ProxyRepository
+
+    private lateinit var statusDot: View
+    private lateinit var statusText: TextView
+    private lateinit var errorText: TextView
+    private lateinit var connectBtn: TextView
+    private lateinit var speedUpText: TextView
+    private lateinit var speedDownText: TextView
+    private lateinit var coreStatusText: TextView
+
+    private lateinit var selectedOpenVpnText: TextView
+    private lateinit var selectedOpenVpnSub: TextView
+    private lateinit var selectedProxyText: TextView
+    private lateinit var selectedProxySub: TextView
+
+    private lateinit var routingModeText: TextView
+    private lateinit var internalRulesSummary: TextView
+    private lateinit var bypassCnSwitch: SwitchMaterial
+    private lateinit var ovpnGlobalSoloSwitch: SwitchMaterial
+
+    private var openVpnProfiles: List<OpenVpnProfileEntity> = emptyList()
+    private var proxyProfiles: List<ProxyProfileEntity> = emptyList()
+    private var currentStatus: VpnRuntimeStatus = VpnRuntimeStatus()
+    private var suppressingSwitchEvents = false
+
+    private val vpnPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            DualProxyVpnService.start(this)
+        } else {
+            toast("VPN 权限被拒绝")
+        }
+    }
+
+    private val statusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshVpnStatus()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_proxy_dashboard)
+
+        repository = ProxyRepository(this)
+
+        statusDot = findViewById(R.id.view_status_dot)
+        statusText = findViewById(R.id.text_vpn_status)
+        errorText = findViewById(R.id.text_vpn_error)
+        connectBtn = findViewById(R.id.btn_connect_toggle)
+        speedUpText = findViewById(R.id.text_speed_up)
+        speedDownText = findViewById(R.id.text_speed_down)
+        coreStatusText = findViewById(R.id.text_core_status)
+
+        selectedOpenVpnText = findViewById(R.id.text_selected_openvpn)
+        selectedOpenVpnSub = findViewById(R.id.text_selected_openvpn_sub)
+        selectedProxyText = findViewById(R.id.text_selected_proxy)
+        selectedProxySub = findViewById(R.id.text_selected_proxy_sub)
+
+        routingModeText = findViewById(R.id.text_routing_mode_value)
+        internalRulesSummary = findViewById(R.id.text_internal_rules_summary)
+        bypassCnSwitch = findViewById(R.id.switch_bypass_cn)
+        ovpnGlobalSoloSwitch = findViewById(R.id.switch_ovpn_global_solo)
+
+        findViewById<View>(R.id.btn_back).setOnClickListener { finish() }
+        findViewById<View>(R.id.btn_preview_yaml).setOnClickListener { showSynthesizedYamlPreview() }
+        connectBtn.setOnClickListener { onConnectToggleClicked() }
+
+        findViewById<View>(R.id.card_openvpn_track).setOnClickListener { showOpenVpnQuickPicker() }
+        findViewById<View>(R.id.btn_manage_openvpn).setOnClickListener {
+            startActivity(Intent(this, OpenVpnManageActivity::class.java))
+        }
+
+        findViewById<View>(R.id.card_proxy_track).setOnClickListener { showProxyQuickPicker() }
+        findViewById<View>(R.id.btn_manage_proxy).setOnClickListener {
+            startActivity(Intent(this, ProxyManageActivity::class.java))
+        }
+
+        findViewById<View>(R.id.row_routing_mode).setOnClickListener { showRoutingModePicker() }
+        findViewById<View>(R.id.row_internal_rules).setOnClickListener { showInternalRulesEditor() }
+
+        findViewById<View>(R.id.row_bypass_cn).setOnClickListener { bypassCnSwitch.toggle() }
+        bypassCnSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressingSwitchEvents) return@setOnCheckedChangeListener
+            repository.preferences.setBypassCn(isChecked)
+            triggerHotReloadIfConnected()
+        }
+
+        findViewById<View>(R.id.row_ovpn_global_solo).setOnClickListener { ovpnGlobalSoloSwitch.toggle() }
+        ovpnGlobalSoloSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressingSwitchEvents) return@setOnCheckedChangeListener
+            repository.preferences.setOpenVpnGlobalWhenSolo(isChecked)
+            triggerHotReloadIfConnected()
+        }
+
+        refreshCoreStatus()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            statusReceiver,
+            IntentFilter(VpnStatusStore.ACTION_STATUS_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    override fun onStop() {
+        runCatching { unregisterReceiver(statusReceiver) }
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshAll()
+    }
+
+    private fun refreshAll() {
+        refreshVpnStatus()
+        lifecycleScope.launch {
+            val (ovpns, proxies) = withContext(Dispatchers.IO) {
+                repository.getAllOpenVpnProfiles() to repository.getAllProxyProfiles()
+            }
+            openVpnProfiles = ovpns
+            proxyProfiles = proxies
+            bindSelectionAndRouting()
+        }
+    }
+
+    private fun refreshCoreStatus() {
+        lifecycleScope.launch {
+            val (available, version) = withContext(Dispatchers.IO) {
+                val ok = MihomoNative.isCoreAvailable()
+                val ver = if (ok) MihomoNative.getCoreVersion().ifBlank { "v1.19+" } else ""
+                ok to ver
+            }
+            coreStatusText.text = if (available) {
+                getString(R.string.proxy_core_ready, version)
+            } else {
+                getString(R.string.proxy_core_missing)
+            }
+        }
+    }
+
+    private fun refreshVpnStatus() {
+        val status = VpnStatusStore.read(this)
+        currentStatus = status
+        when (status.state) {
+            VpnConnectionState.CONNECTED -> {
+                statusDot.setBackgroundResource(R.drawable.bg_acp_status_dot_online)
+                statusText.text = getString(R.string.proxy_status_connected)
+                connectBtn.text = getString(R.string.proxy_action_disconnect)
+                connectBtn.setBackgroundResource(R.drawable.bg_action_btn_danger)
+            }
+            VpnConnectionState.CONNECTING -> {
+                statusDot.setBackgroundResource(R.drawable.bg_acp_status_dot_offline)
+                statusText.text = getString(R.string.proxy_status_connecting)
+                connectBtn.text = getString(R.string.proxy_action_disconnect)
+                connectBtn.setBackgroundResource(R.drawable.bg_action_btn)
+            }
+            VpnConnectionState.ERROR -> {
+                statusDot.setBackgroundResource(R.drawable.bg_acp_status_dot_offline)
+                statusText.text = getString(R.string.proxy_status_error)
+                connectBtn.text = getString(R.string.proxy_action_connect)
+                connectBtn.setBackgroundResource(R.drawable.bg_ai_primary_button)
+            }
+            VpnConnectionState.DISCONNECTED -> {
+                statusDot.setBackgroundResource(R.drawable.bg_acp_status_dot_offline)
+                statusText.text = getString(R.string.proxy_status_disconnected)
+                connectBtn.text = getString(R.string.proxy_action_connect)
+                connectBtn.setBackgroundResource(R.drawable.bg_ai_primary_button)
+            }
+        }
+
+        if (!status.errorMessage.isNullOrBlank()) {
+            errorText.visibility = View.VISIBLE
+            errorText.text = status.errorMessage
+        } else {
+            errorText.visibility = View.GONE
+        }
+
+        speedUpText.text = "↑ ${VpnStatusStore.formatSpeed(status.uploadSpeedBytes)} (${VpnStatusStore.formatBytes(status.uploadTotalBytes)})"
+        speedDownText.text = "↓ ${VpnStatusStore.formatSpeed(status.downloadSpeedBytes)} (${VpnStatusStore.formatBytes(status.downloadTotalBytes)})"
+    }
+
+    private fun bindSelectionAndRouting() {
+        val sel = repository.preferences.current()
+
+        val activeOvpn = openVpnProfiles.firstOrNull { it.id == sel.selectedOpenVpnId }
+        if (activeOvpn != null) {
+            selectedOpenVpnText.text = activeOvpn.name
+            selectedOpenVpnSub.text = "${activeOvpn.server}:${activeOvpn.port} · ${activeOvpn.proto.uppercase()} · ${activeOvpn.cipher}"
+        } else {
+            selectedOpenVpnText.text = getString(R.string.proxy_track_disabled)
+            selectedOpenVpnSub.text = getString(R.string.proxy_track_tap_to_switch)
+        }
+
+        val activeProxy = proxyProfiles.firstOrNull { it.id == sel.selectedProxyId }
+        if (activeProxy != null) {
+            selectedProxyText.text = activeProxy.name
+            selectedProxySub.text = "${activeProxy.type.uppercase()} · ${activeProxy.server}:${activeProxy.port}"
+        } else {
+            selectedProxyText.text = getString(R.string.proxy_track_disabled)
+            selectedProxySub.text = getString(R.string.proxy_track_tap_to_switch)
+        }
+
+        routingModeText.text = routingModeLabel(sel.routingMode)
+        internalRulesSummary.text = getString(
+            R.string.proxy_internal_rules_summary,
+            sel.internalCidrs.size,
+            sel.internalDomains.size,
+        )
+
+        suppressingSwitchEvents = true
+        bypassCnSwitch.isChecked = sel.bypassCn
+        ovpnGlobalSoloSwitch.isChecked = sel.openVpnGlobalWhenSolo
+        suppressingSwitchEvents = false
+    }
+
+    private fun onConnectToggleClicked() {
+        if (currentStatus.state == VpnConnectionState.CONNECTED ||
+            currentStatus.state == VpnConnectionState.CONNECTING
+        ) {
+            DualProxyVpnService.stop(this)
+            return
+        }
+
+        lifecycleScope.launch {
+            val validationError = withContext(Dispatchers.IO) {
+                val sel = repository.preferences.current()
+                val ovpn = repository.getSelectedOpenVpnDecrypted()
+                val proxy = repository.getSelectedProxy()
+                ConfigSynthesizer.synthesize(ovpn, proxy, sel).exceptionOrNull()?.message
+            }
+            if (validationError != null) {
+                toast(validationError)
+                return@launch
+            }
+
+            val prepareIntent = VpnService.prepare(this@ProxyDashboardActivity)
+            if (prepareIntent != null) {
+                vpnPermissionLauncher.launch(prepareIntent)
+            } else {
+                DualProxyVpnService.start(this@ProxyDashboardActivity)
+            }
+        }
+    }
+
+    private fun showOpenVpnQuickPicker() {
+        val items = mutableListOf(getString(R.string.proxy_select_disable))
+        openVpnProfiles.forEach { p ->
+            items += "${p.name} (${p.server}:${p.port})"
+        }
+        val currentId = repository.preferences.current().selectedOpenVpnId
+        val checkedIdx = if (currentId == null) 0
+        else (openVpnProfiles.indexOfFirst { it.id == currentId } + 1).coerceAtLeast(0)
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.proxy_track_openvpn_title)
+            .setSingleChoiceItems(items.toTypedArray(), checkedIdx) { dialog, which ->
+                val newId = if (which == 0) null else openVpnProfiles[which - 1].id
+                repository.preferences.setSelectedOpenVpnId(newId)
+                bindSelectionAndRouting()
+                triggerHotReloadIfConnected()
+                dialog.dismiss()
+            }
+            .setNeutralButton(R.string.proxy_action_manage) { _, _ ->
+                startActivity(Intent(this, OpenVpnManageActivity::class.java))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showProxyQuickPicker() {
+        val items = mutableListOf(getString(R.string.proxy_select_disable))
+        proxyProfiles.forEach { p ->
+            items += "${p.name} [${p.type.uppercase()}]"
+        }
+        val currentId = repository.preferences.current().selectedProxyId
+        val checkedIdx = if (currentId == null) 0
+        else (proxyProfiles.indexOfFirst { it.id == currentId } + 1).coerceAtLeast(0)
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.proxy_track_proxy_title)
+            .setSingleChoiceItems(items.toTypedArray(), checkedIdx) { dialog, which ->
+                val newId = if (which == 0) null else proxyProfiles[which - 1].id
+                repository.preferences.setSelectedProxyId(newId)
+                bindSelectionAndRouting()
+                triggerHotReloadIfConnected()
+                dialog.dismiss()
+            }
+            .setNeutralButton(R.string.proxy_action_manage) { _, _ ->
+                startActivity(Intent(this, ProxyManageActivity::class.java))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showRoutingModePicker() {
+        val modes = RoutingMode.entries
+        val labels = modes.map { routingModeLabel(it) }.toTypedArray()
+        val currentIdx = modes.indexOf(repository.preferences.current().routingMode).coerceAtLeast(0)
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.proxy_routing_mode_label)
+            .setSingleChoiceItems(labels, currentIdx) { dialog, which ->
+                repository.preferences.setRoutingMode(modes[which])
+                bindSelectionAndRouting()
+                triggerHotReloadIfConnected()
+                dialog.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showInternalRulesEditor() {
+        val sel = repository.preferences.current()
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+
+        val cidrInput = EditText(this).apply {
+            hint = getString(R.string.proxy_internal_cidrs_hint)
+            minLines = 3
+            maxLines = 6
+            setText(sel.internalCidrs.joinToString("\n"))
+        }
+        val domainInput = EditText(this).apply {
+            hint = getString(R.string.proxy_internal_domains_hint)
+            minLines = 3
+            maxLines = 6
+            setText(sel.internalDomains.joinToString("\n"))
+        }
+
+        container.addView(cidrInput)
+        container.addView(domainInput)
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.proxy_internal_rules_edit_title)
+            .setView(ScrollView(this).apply { addView(container) })
+            .setPositiveButton(R.string.proxy_action_save) { _, _ ->
+                val cidrs = cidrInput.text.toString()
+                    .split('\n', ',', ';')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                val domains = domainInput.text.toString()
+                    .split('\n', ',', ';')
+                    .map { it.trim().removePrefix(".") }
+                    .filter { it.isNotEmpty() }
+                repository.preferences.setInternalRules(cidrs, domains)
+                bindSelectionAndRouting()
+                triggerHotReloadIfConnected()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showSynthesizedYamlPreview() {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val sel = repository.preferences.current()
+                val ovpn = repository.getSelectedOpenVpnDecrypted()
+                val proxy = repository.getSelectedProxy()
+                ConfigSynthesizer.synthesize(ovpn, proxy, sel)
+            }
+            result.onFailure { err ->
+                toast(err.message ?: getString(R.string.proxy_error_no_profile))
+            }.onSuccess { yaml ->
+                val pad = (16 * resources.displayMetrics.density).toInt()
+                val tv = TextView(this@ProxyDashboardActivity).apply {
+                    text = yaml
+                    textSize = 12f
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setTextIsSelectable(true)
+                    setPadding(pad, pad, pad, pad)
+                }
+                AlertDialog.Builder(this@ProxyDashboardActivity)
+                    .setTitle("runtime_config.yaml")
+                    .setView(ScrollView(this@ProxyDashboardActivity).apply { addView(tv) })
+                    .setPositiveButton(android.R.string.ok, null)
+                    .setNeutralButton(R.string.proxy_action_copy) { _, _ ->
+                        val cm = getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("runtime_config.yaml", yaml))
+                        toast(getString(R.string.proxy_copied_toast))
+                    }
+                    .show()
+            }
+        }
+    }
+
+    private fun triggerHotReloadIfConnected() {
+        if (currentStatus.state != VpnConnectionState.CONNECTED) return
+        val sel = repository.preferences.current()
+        if (sel.selectedOpenVpnId == null && sel.selectedProxyId == null) {
+            DualProxyVpnService.stop(this)
+            return
+        }
+        DualProxyVpnService.reload(this)
+        toast(getString(R.string.proxy_reloaded_toast))
+    }
+
+    private fun routingModeLabel(mode: RoutingMode): String = when (mode) {
+        RoutingMode.PARALLEL -> getString(R.string.proxy_routing_parallel)
+        RoutingMode.CHAIN_OVPN_OVER_PROXY -> getString(R.string.proxy_routing_chain_ovpn_over_proxy)
+        RoutingMode.CHAIN_PROXY_OVER_OVPN -> getString(R.string.proxy_routing_chain_proxy_over_ovpn)
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+}

@@ -13,15 +13,19 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ChatMessageEntity::class,
         GlobalMemoryEntity::class,
         RoutineEntity::class,
-        SkillEntity::class
+        SkillEntity::class,
+        OpenVpnProfileEntity::class,
+        ProxyProfileEntity::class
     ],
-    version = 9
+    version = 10
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
     abstract fun globalMemoryDao(): GlobalMemoryDao
     abstract fun routineDao(): RoutineDao
     abstract fun skillDao(): SkillDao
+    abstract fun openVpnProfileDao(): OpenVpnProfileDao
+    abstract fun proxyProfileDao(): ProxyProfileDao
 
     companion object {
         @Volatile
@@ -144,6 +148,55 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `openvpn_profiles` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `server` TEXT NOT NULL,
+                        `port` INTEGER NOT NULL,
+                        `proto` TEXT NOT NULL,
+                        `cipher` TEXT NOT NULL,
+                        `dataCiphers` TEXT,
+                        `auth` TEXT NOT NULL,
+                        `username` TEXT,
+                        `password` TEXT,
+                        `caCert` TEXT NOT NULL,
+                        `clientCert` TEXT,
+                        `clientKey` TEXT,
+                        `tlsAuth` TEXT,
+                        `keyDirection` TEXT,
+                        `tlsCrypt` TEXT,
+                        `tlsCryptV2` TEXT,
+                        `customDns` TEXT,
+                        `rawOvpnBackup` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `proxy_profiles` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `server` TEXT NOT NULL,
+                        `port` INTEGER NOT NULL,
+                        `yamlSnippet` TEXT NOT NULL,
+                        `rawShareUri` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -159,7 +212,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {

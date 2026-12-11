@@ -1,0 +1,393 @@
+package ai.sillygirl.proxy
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import ai.sillygirl.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.File
+
+/**
+ * Dedicated `:core` process [VpnService] hosting the mihomo dual-protocol
+ * (Proxy + OpenVPN) engine inside a single Android TUN interface.
+ */
+class DualProxyVpnService : VpnService() {
+
+    companion object {
+        private const val TAG = "DualProxyVpnService"
+        private const val CHANNEL_ID = "sillygirl_dual_proxy_vpn"
+        private const val NOTIFICATION_ID = 46890
+
+        const val ACTION_START = "ai.sillygirl.proxy.ACTION_START"
+        const val ACTION_RELOAD = "ai.sillygirl.proxy.ACTION_RELOAD"
+        const val ACTION_STOP = "ai.sillygirl.proxy.ACTION_STOP"
+
+        fun start(context: Context) {
+            val intent = Intent(context, DualProxyVpnService::class.java).setAction(ACTION_START)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun reload(context: Context) {
+            val intent = Intent(context, DualProxyVpnService::class.java).setAction(ACTION_RELOAD)
+            context.startService(intent)
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, DualProxyVpnService::class.java).setAction(ACTION_STOP)
+            context.startService(intent)
+        }
+    }
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var tunInterface: ParcelFileDescriptor? = null
+    private var statsJob: Job? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastActiveNetwork: Network? = null
+
+    @Volatile
+    private var isConnected = false
+
+    @Volatile
+    private var currentOpenVpnName: String? = null
+
+    @Volatile
+    private var currentProxyName: String? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopVpn(clearError = true)
+                return START_NOT_STICKY
+            }
+            ACTION_RELOAD -> {
+                if (isConnected) {
+                    serviceScope.launch { reloadConfigInPlace() }
+                }
+                return START_STICKY
+            }
+            ACTION_START, null -> {
+                promoteForeground(getString(R.string.proxy_notif_connecting))
+                serviceScope.launch { startVpn() }
+                return START_STICKY
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onRevoke() {
+        Log.i(TAG, "VPN permission revoked by system")
+        stopVpn(clearError = true)
+        super.onRevoke()
+    }
+
+    override fun onDestroy() {
+        stopVpn(clearError = false)
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private suspend fun startVpn() {
+        val repo = ProxyRepository(this)
+        val selection = repo.preferences.current()
+        val openVpn = repo.getSelectedOpenVpnDecrypted()
+        val proxy = repo.getSelectedProxy()
+
+        currentOpenVpnName = openVpn?.name
+        currentProxyName = proxy?.name
+
+        VpnStatusStore.write(
+            this,
+            VpnRuntimeStatus(
+                state = VpnConnectionState.CONNECTING,
+                activeOpenVpnName = currentOpenVpnName,
+                activeProxyName = currentProxyName,
+            )
+        )
+
+        val yamlResult = ConfigSynthesizer.synthesize(openVpn, proxy, selection)
+        val yaml = yamlResult.getOrElse { err ->
+            failAndStop(err.message ?: getString(R.string.proxy_error_no_profile))
+            return
+        }
+
+        val homeDir = File(filesDir, "mihomo").apply { mkdirs() }
+        val configFile = File(homeDir, "runtime_config.yaml")
+        runCatching { configFile.writeText(yaml, Charsets.UTF_8) }
+
+        // Tear down any previous session cleanly before establishing a new TUN
+        tearDownCoreAndTun()
+
+        // Establish Android TUN with self-exclusion anti-loopback
+        val builder = Builder()
+            .setSession(getString(R.string.proxy_vpn_session_name))
+            .setMtu(9000)
+            .addAddress("172.19.0.1", 30)
+            .addRoute("0.0.0.0", 0)
+            .addDnsServer("172.19.0.2")
+
+        runCatching { builder.addDisallowedApplication(packageName) }
+            .onFailure { Log.w(TAG, "addDisallowedApplication failed: ${it.message}") }
+
+        val pfd = try {
+            builder.establish()
+        } catch (e: Exception) {
+            failAndStop(e.message ?: "无法创建系统 VPN 通道")
+            return
+        }
+
+        if (pfd == null) {
+            failAndStop("VPN 权限未授予或被系统拒绝")
+            return
+        }
+
+        tunInterface = pfd
+        MihomoNative.setProtectHandler { fd -> protect(fd) }
+
+        val startErr = MihomoNative.startCore(homeDir.absolutePath, yaml, pfd.fd)
+        if (startErr != null) {
+            Log.e(TAG, "MihomoNative.startCore failed: $startErr")
+            tearDownCoreAndTun()
+            failAndStop(startErr)
+            return
+        }
+
+        isConnected = true
+        registerNetworkCallback()
+        startStatsPolling()
+
+        val subtitle = buildActiveSummary(currentOpenVpnName, currentProxyName)
+        promoteForeground(subtitle)
+        VpnStatusStore.write(
+            this,
+            VpnRuntimeStatus(
+                state = VpnConnectionState.CONNECTED,
+                activeOpenVpnName = currentOpenVpnName,
+                activeProxyName = currentProxyName,
+            )
+        )
+        Log.i(TAG, "Dual-protocol VPN started ($subtitle)")
+    }
+
+    private suspend fun reloadConfigInPlace() {
+        val repo = ProxyRepository(this)
+        val selection = repo.preferences.current()
+        val openVpn = repo.getSelectedOpenVpnDecrypted()
+        val proxy = repo.getSelectedProxy()
+
+        val yamlResult = ConfigSynthesizer.synthesize(openVpn, proxy, selection)
+        val yaml = yamlResult.getOrElse { err ->
+            Log.w(TAG, "Reload skipped due to invalid config: ${err.message}")
+            VpnStatusStore.write(
+                this,
+                VpnStatusStore.read(this).copy(errorMessage = err.message)
+            )
+            return
+        }
+
+        val homeDir = File(filesDir, "mihomo").apply { mkdirs() }
+        runCatching { File(homeDir, "runtime_config.yaml").writeText(yaml, Charsets.UTF_8) }
+
+        val reloadErr = MihomoNative.reloadConfig(yaml)
+        if (reloadErr != null) {
+            Log.e(TAG, "MihomoNative.reloadConfig failed: $reloadErr")
+            VpnStatusStore.write(
+                this,
+                VpnStatusStore.read(this).copy(errorMessage = reloadErr)
+            )
+            return
+        }
+
+        currentOpenVpnName = openVpn?.name
+        currentProxyName = proxy?.name
+        val subtitle = buildActiveSummary(currentOpenVpnName, currentProxyName)
+        promoteForeground(subtitle)
+        VpnStatusStore.write(
+            this,
+            VpnStatusStore.read(this).copy(
+                state = VpnConnectionState.CONNECTED,
+                errorMessage = null,
+                activeOpenVpnName = currentOpenVpnName,
+                activeProxyName = currentProxyName,
+            )
+        )
+        Log.i(TAG, "Hot-reloaded mihomo config ($subtitle)")
+    }
+
+    private fun stopVpn(clearError: Boolean) {
+        isConnected = false
+        statsJob?.cancel()
+        statsJob = null
+        unregisterNetworkCallback()
+        tearDownCoreAndTun()
+
+        if (clearError) {
+            VpnStatusStore.write(
+                this,
+                VpnRuntimeStatus(state = VpnConnectionState.DISCONNECTED)
+            )
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun failAndStop(message: String) {
+        isConnected = false
+        statsJob?.cancel()
+        statsJob = null
+        unregisterNetworkCallback()
+        VpnStatusStore.write(
+            this,
+            VpnRuntimeStatus(
+                state = VpnConnectionState.ERROR,
+                errorMessage = message,
+                activeOpenVpnName = currentOpenVpnName,
+                activeProxyName = currentProxyName,
+            )
+        )
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun tearDownCoreAndTun() {
+        MihomoNative.stopCore()
+        MihomoNative.setProtectHandler(null)
+        tunInterface?.let { pfd ->
+            runCatching { pfd.close() }
+        }
+        tunInterface = null
+    }
+
+    private fun startStatsPolling() {
+        statsJob?.cancel()
+        statsJob = serviceScope.launch {
+            while (isActive && isConnected) {
+                delay(1500)
+                if (!isConnected) break
+                val stats = MihomoNative.getTrafficStats()
+                VpnStatusStore.write(
+                    this@DualProxyVpnService,
+                    VpnRuntimeStatus(
+                        state = VpnConnectionState.CONNECTED,
+                        activeOpenVpnName = currentOpenVpnName,
+                        activeProxyName = currentProxyName,
+                        uploadSpeedBytes = stats.uploadSpeedBytes,
+                        downloadSpeedBytes = stats.downloadSpeedBytes,
+                        uploadTotalBytes = stats.uploadTotalBytes,
+                        downloadTotalBytes = stats.downloadTotalBytes,
+                    )
+                )
+            }
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        unregisterNetworkCallback()
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val prev = lastActiveNetwork
+                lastActiveNetwork = network
+                if (prev != null && prev != network && isConnected) {
+                    Log.i(TAG, "Underlying network switched, notifying mihomo core")
+                    MihomoNative.notifyNetworkChanged()
+                }
+            }
+        }
+        networkCallback = cb
+        runCatching { cm.registerNetworkCallback(request, cb) }
+            .onFailure { Log.w(TAG, "registerNetworkCallback failed: ${it.message}") }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        lastActiveNetwork = null
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
+    private fun buildActiveSummary(ovpnName: String?, proxyName: String?): String = when {
+        !ovpnName.isNullOrBlank() && !proxyName.isNullOrBlank() -> "OpenVPN: $ovpnName · 代理: $proxyName"
+        !ovpnName.isNullOrBlank() -> "OpenVPN: $ovpnName"
+        !proxyName.isNullOrBlank() -> "代理: $proxyName"
+        else -> getString(R.string.proxy_notif_connected)
+    }
+
+    private fun createNotificationChannel() {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.proxy_notif_channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            setShowBadge(false)
+        }
+        nm.createNotificationChannel(channel)
+    }
+
+    private fun promoteForeground(subtitle: String) {
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, ProxyDashboardActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stopIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, DualProxyVpnService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_settings_shield)
+            .setContentTitle(getString(R.string.proxy_dashboard_title))
+            .setContentText(subtitle)
+            .setOngoing(true)
+            .setContentIntent(openIntent)
+            .addAction(0, getString(R.string.proxy_action_disconnect), stopIntent)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+}

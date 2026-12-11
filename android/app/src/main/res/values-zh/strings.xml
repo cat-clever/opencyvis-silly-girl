@@ -1618,4 +1618,90 @@
     <string name="backup_import_success_title">导入完成</string>
     <string name="backup_import_success_message">全部配置已还原。如果备份中启用了 IM 远程控制、Web 远程桌面/FRP 或定时任务，建议重启应用以确保后台服务按新配置生效。</string>
     <string name="backup_import_failed_title">导入失败</string>
+
+    <!-- 双协议代理 (Proxy + OpenVPN) -->
+    <string name="pref_group_network">网络与代理</string>
+    <string name="pref_proxy_vpn_title">双协议代理（代理 + OpenVPN）</string>
+    <string name="pref_proxy_vpn_summary_off">未连接 · 独立管理 OpenVPN 与代理节点</string>
+    <string name="pref_proxy_vpn_summary_connected">已连接 · %1$s</string>
+    <string name="pref_proxy_vpn_summary_connecting">正在连接…</string>
+    <string name="pref_proxy_vpn_summary_error">连接异常：%1$s</string>
+
+    <string name="proxy_dashboard_title">双协议代理</string>
+    <string name="proxy_vpn_session_name">傻妞双协议代理</string>
+    <string name="proxy_notif_channel_name">双协议代理服务</string>
+    <string name="proxy_notif_connecting">正在启动 mihomo 内核…</string>
+    <string name="proxy_notif_connected">已连接</string>
+
+    <string name="proxy_status_disconnected">未连接</string>
+    <string name="proxy_status_connecting">正在连接…</string>
+    <string name="proxy_status_connected">已连接</string>
+    <string name="proxy_status_error">连接失败</string>
+    <string name="proxy_action_connect">连接</string>
+    <string name="proxy_action_disconnect">断开</string>
+    <string name="proxy_action_manage">管理</string>
+    <string name="proxy_action_preview_yaml">预览配置</string>
+    <string name="proxy_core_ready">mihomo 内核就绪 (%1$s)</string>
+    <string name="proxy_core_missing">未内置 libmihomo.so（请运行 android/mihomo-bridge/build.sh 编译）</string>
+
+    <string name="proxy_track_openvpn_title">OpenVPN 隧道</string>
+    <string name="proxy_track_proxy_title">代理节点</string>
+    <string name="proxy_track_disabled">未启用</string>
+    <string name="proxy_track_tap_to_switch">点击快捷切换或关闭</string>
+    <string name="proxy_select_disable">不启用（关闭）</string>
+    <string name="proxy_error_no_profile">请至少选择一个 OpenVPN 或代理配置</string>
+    <string name="proxy_reloaded_toast">配置已热重载生效</string>
+
+    <string name="proxy_routing_section_title">路由与分流模式</string>
+    <string name="proxy_routing_mode_label">路由模式</string>
+    <string name="proxy_routing_parallel">并行分流（内网走 OpenVPN，外网走代理）</string>
+    <string name="proxy_routing_chain_ovpn_over_proxy">链式代理：OpenVPN 经由代理转发</string>
+    <string name="proxy_routing_chain_proxy_over_ovpn">链式代理：代理经由 OpenVPN 转发</string>
+    <string name="proxy_bypass_cn_title">国内直连（GEOIP,CN）</string>
+    <string name="proxy_bypass_cn_summary">中国大陆 IP 直接连接，不经过代理</string>
+    <string name="proxy_ovpn_global_solo_title">仅 OpenVPN 时全局接管</string>
+    <string name="proxy_ovpn_global_solo_summary">未启用代理节点时，将全部流量转发至 OpenVPN（关闭则仅内网规则走 OpenVPN）</string>
+    <string name="proxy_internal_rules_title">内网网段与域名（走 OpenVPN）</string>
+    <string name="proxy_internal_rules_summary">%1$d 个内网网段 · %2$d 个内网域名后缀</string>
+    <string name="proxy_internal_rules_edit_title">编辑内网分流规则</string>
+    <string name="proxy_internal_cidrs_hint">内网网段 CIDR（每行一个，如 10.0.0.0/8）</string>
+    <string name="proxy_internal_domains_hint">内网域名后缀（每行一个，如 corp.internal）</string>
+
+    <string name="proxy_openvpn_manage_title">OpenVPN 配置管理</string>
+    <string name="proxy_openvpn_empty">暂无 OpenVPN 配置。\n点击右上角 + 导入 .ovpn 文件或粘贴配置文本。</string>
+    <string name="proxy_openvpn_import_file">导入 .ovpn 文件</string>
+    <string name="proxy_openvpn_import_paste">粘贴 .ovpn 文本</string>
+    <string name="proxy_openvpn_edit_auth">编辑账号密码与 DNS</string>
+    <string name="proxy_openvpn_export_ovpn">导出 .ovpn 文件</string>
+    <string name="proxy_openvpn_export_yaml">导出 mihomo YAML 片段</string>
+    <string name="proxy_openvpn_export_creds_title">导出是否包含明文账号密码？</string>
+    <string name="proxy_openvpn_export_creds_msg">出于安全考虑，默认不含密码，仅保留 auth-user-pass 指令。是否将明文账号密码写入导出的 .ovpn 文件？</string>
+    <string name="proxy_openvpn_export_without_creds">不含密码（推荐）</string>
+    <string name="proxy_openvpn_export_with_creds">包含明文账密</string>
+    <string name="proxy_openvpn_missing_ext_title">需要补选外置证书文件</string>
+    <string name="proxy_openvpn_missing_ext_msg">该 .ovpn 引用了外置文件「%1$s」（%2$s），请选择对应文件以自动内联。</string>
+    <string name="proxy_openvpn_pick_file">选择文件</string>
+    <string name="proxy_openvpn_auth_prompt_title">OpenVPN 认证与 DNS</string>
+    <string name="proxy_openvpn_username_hint">用户名（使用客户端证书时可留空）</string>
+    <string name="proxy_openvpn_password_hint">密码</string>
+    <string name="proxy_openvpn_dns_hint">自定义内网 DNS（逗号分隔，可选）</string>
+
+    <string name="proxy_nodes_manage_title">代理节点管理</string>
+    <string name="proxy_nodes_empty">暂无代理节点。\n点击右上角 + 导入 vless:// / trojan:// / vmess:// / ss:// / hysteria2:// 链接或 Clash/mihomo YAML 文件。</string>
+    <string name="proxy_nodes_import_uri">导入分享链接 / 订阅文本</string>
+    <string name="proxy_nodes_import_yaml">导入 Clash / mihomo YAML 文件</string>
+    <string name="proxy_nodes_export_all_uri">批量导出分享链接</string>
+    <string name="proxy_nodes_export_all_yaml">批量导出 YAML 文件</string>
+    <string name="proxy_nodes_copy_uri">复制分享链接</string>
+    <string name="proxy_nodes_show_qr">显示二维码</string>
+    <string name="proxy_nodes_export_yaml">导出 YAML 片段</string>
+    <string name="proxy_nodes_no_uri">该节点从 YAML 导入，无原始分享链接</string>
+    <string name="proxy_action_select_active">设为当前启用</string>
+    <string name="proxy_action_delete">删除</string>
+    <string name="proxy_action_copy">复制</string>
+    <string name="proxy_action_save">保存</string>
+    <string name="proxy_copied_toast">已复制到剪贴板</string>
+    <string name="proxy_exported_toast">导出成功</string>
+    <string name="proxy_imported_count">成功导入 %1$d 条配置</string>
+    <string name="proxy_delete_confirm">确定删除「%1$s」吗？</string>
 </resources>

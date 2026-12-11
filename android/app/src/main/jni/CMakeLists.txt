@@ -20,6 +20,11 @@ add_library(pty_bridge SHARED
     pty_bridge.c)
 target_link_libraries(pty_bridge log)
 
+# JNI bridge for mihomo dual-protocol proxy core (dlopen libmihomo.so at runtime).
+add_library(mihomo_jni SHARED
+    mihomo_jni.c)
+target_link_libraries(mihomo_jni log dl)
+
 add_library(adb SHARED
     adb_pairing.cpp)
 

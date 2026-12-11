@@ -782,6 +782,18 @@
 
     </PreferenceCategory>
 
+    <!-- ==================== 2.5 Network & Dual-Protocol Proxy ==================== -->
+    <PreferenceCategory app:title="@string/pref_group_network">
+
+        <Preference
+            android:icon="@drawable/ic_settings_shield"
+            style="@style/Preference.SillyGirl.Nav"
+            android:key="proxy_vpn_settings"
+            android:title="@string/pref_proxy_vpn_title"
+            android:summary="@string/pref_proxy_vpn_summary_off" />
+
+    </PreferenceCategory>
+
     <!-- ==================== 3. General & Security ==================== -->
     <PreferenceCategory app:title="@string/pref_group_general">
 

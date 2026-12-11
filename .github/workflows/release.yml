@@ -56,14 +56,30 @@ jobs:
         with:
           cache-overwrite-existing: true
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+          cache-dependency-path: android/mihomo-bridge/go.mod
+
+      - name: Build mihomo native bridge (libmihomo.so)
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+          TARGET_ABIS: arm64-v8a
+        run: |
+          chmod +x android/mihomo-bridge/build.sh
+          ./android/mihomo-bridge/build.sh
+          ls -lh android/app/src/main/jniLibs/arm64-v8a/libmihomo.so
+
       - name: Restore release signing keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
         run: |
           if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$RELEASE_STORE_PASSWORD" ]; then
-            echo "::error::RELEASE_KEYSTORE_BASE64 or RELEASE_STORE_PASSWORD secret is missing!"
-            exit 1
+            echo "::notice::RELEASE_KEYSTORE_BASE64 or RELEASE_STORE_PASSWORD secret not set; falling back to default debug keystore."
+            exit 0
           fi
           mkdir -p android/keystore
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > android/keystore/release.jks

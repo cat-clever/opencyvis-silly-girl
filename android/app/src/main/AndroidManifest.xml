@@ -313,6 +313,28 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".proxy.ProxyDashboardActivity"
+            android:exported="false"
+            android:label="@string/proxy_dashboard_title"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.SillyGirl.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".proxy.OpenVpnManageActivity"
+            android:exported="false"
+            android:label="@string/proxy_openvpn_manage_title"
+            android:theme="@style/Theme.SillyGirl.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".proxy.ProxyManageActivity"
+            android:exported="false"
+            android:label="@string/proxy_nodes_manage_title"
+            android:theme="@style/Theme.SillyGirl.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ui.SoulSettingsActivity"
             android:exported="false"
             android:label="@string/soul_settings_title"
@@ -408,6 +430,20 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="remote_im_channel" />
+        </service>
+
+        <service
+            android:name=".proxy.DualProxyVpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:process=":core"
+            android:foregroundServiceType="specialUse">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="dual_protocol_proxy_vpn" />
         </service>
 
         <service

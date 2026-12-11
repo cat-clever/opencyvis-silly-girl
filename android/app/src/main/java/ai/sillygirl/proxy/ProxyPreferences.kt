@@ -1,0 +1,123 @@
+package ai.sillygirl.proxy
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+data class ActiveSelectionState(
+    val selectedOpenVpnId: String? = null,
+    val selectedProxyId: String? = null,
+    val routingMode: RoutingMode = RoutingMode.PARALLEL,
+    val internalCidrs: List<String> = DEFAULT_INTERNAL_CIDRS,
+    val internalDomains: List<String> = emptyList(),
+    val bypassCn: Boolean = true,
+    val openVpnGlobalWhenSolo: Boolean = false,
+) {
+    companion object {
+        val DEFAULT_INTERNAL_CIDRS = listOf(
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+        )
+    }
+}
+
+/**
+ * Persists the active dual-protocol selection & routing configuration.
+ * Stored as an atomic JSON file under `filesDir/mihomo/selection_state.json`
+ * so both the main UI process and the `:core` VpnService process always read
+ * consistent state without cross-process SharedPreferences staleness.
+ */
+class ProxyPreferences(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val stateFile: File
+        get() = File(File(appContext.filesDir, "mihomo").apply { mkdirs() }, "selection_state.json")
+
+    private val _state = MutableStateFlow(readFromDisk())
+    val state: StateFlow<ActiveSelectionState> = _state.asStateFlow()
+
+    fun current(): ActiveSelectionState {
+        val fresh = readFromDisk()
+        _state.value = fresh
+        return fresh
+    }
+
+    fun update(transform: (ActiveSelectionState) -> ActiveSelectionState): ActiveSelectionState {
+        val next = transform(readFromDisk())
+        writeToDisk(next)
+        _state.value = next
+        return next
+    }
+
+    fun setSelectedOpenVpnId(id: String?) = update { it.copy(selectedOpenVpnId = id?.takeIf { s -> s.isNotBlank() }) }
+
+    fun setSelectedProxyId(id: String?) = update { it.copy(selectedProxyId = id?.takeIf { s -> s.isNotBlank() }) }
+
+    fun setRoutingMode(mode: RoutingMode) = update { it.copy(routingMode = mode) }
+
+    fun setBypassCn(enabled: Boolean) = update { it.copy(bypassCn = enabled) }
+
+    fun setOpenVpnGlobalWhenSolo(enabled: Boolean) = update { it.copy(openVpnGlobalWhenSolo = enabled) }
+
+    fun setInternalRules(cidrs: List<String>, domains: List<String>) = update {
+        it.copy(
+            internalCidrs = cidrs.map { c -> c.trim() }.filter { c -> c.isNotEmpty() }.distinct(),
+            internalDomains = domains.map { d -> d.trim().removePrefix(".") }.filter { d -> d.isNotEmpty() }.distinct(),
+        )
+    }
+
+    private fun readFromDisk(): ActiveSelectionState {
+        val file = stateFile
+        if (!file.exists()) return ActiveSelectionState()
+        return try {
+            val json = JSONObject(file.readText(Charsets.UTF_8))
+            val cidrs = if (json.has("internalCidrs")) {
+                val arr = json.getJSONArray("internalCidrs")
+                List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+            } else {
+                ActiveSelectionState.DEFAULT_INTERNAL_CIDRS
+            }
+            val domains = if (json.has("internalDomains")) {
+                val arr = json.getJSONArray("internalDomains")
+                List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+            } else {
+                emptyList()
+            }
+            ActiveSelectionState(
+                selectedOpenVpnId = json.optString("selectedOpenVpnId", "").ifBlank { null },
+                selectedProxyId = json.optString("selectedProxyId", "").ifBlank { null },
+                routingMode = RoutingMode.fromStorage(json.optString("routingMode", "")),
+                internalCidrs = cidrs,
+                internalDomains = domains,
+                bypassCn = json.optBoolean("bypassCn", true),
+                openVpnGlobalWhenSolo = json.optBoolean("openVpnGlobalWhenSolo", false),
+            )
+        } catch (_: Exception) {
+            ActiveSelectionState()
+        }
+    }
+
+    private fun writeToDisk(value: ActiveSelectionState) {
+        val json = JSONObject().apply {
+            put("selectedOpenVpnId", value.selectedOpenVpnId ?: "")
+            put("selectedProxyId", value.selectedProxyId ?: "")
+            put("routingMode", value.routingMode.storageValue)
+            put("internalCidrs", JSONArray(value.internalCidrs))
+            put("internalDomains", JSONArray(value.internalDomains))
+            put("bypassCn", value.bypassCn)
+            put("openVpnGlobalWhenSolo", value.openVpnGlobalWhenSolo)
+        }
+        val target = stateFile
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(json.toString(2), Charsets.UTF_8)
+        if (!tmp.renameTo(target)) {
+            target.writeText(json.toString(2), Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
+}

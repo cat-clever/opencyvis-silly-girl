@@ -1662,4 +1662,90 @@
     <string name="backup_import_success_title">Import Complete</string>
     <string name="backup_import_success_message">All configurations have been restored. If IM, Web Remote/FRP, or scheduled routines were enabled in the backup, restarting the app is recommended to apply background services cleanly.</string>
     <string name="backup_import_failed_title">Import Failed</string>
+
+    <!-- Dual-Protocol Proxy & OpenVPN -->
+    <string name="pref_group_network">Network &amp; Proxy</string>
+    <string name="pref_proxy_vpn_title">Dual-Protocol Proxy (Proxy + OpenVPN)</string>
+    <string name="pref_proxy_vpn_summary_off">Disconnected · Manage OpenVPN &amp; Proxy nodes</string>
+    <string name="pref_proxy_vpn_summary_connected">Connected · %1$s</string>
+    <string name="pref_proxy_vpn_summary_connecting">Connecting…</string>
+    <string name="pref_proxy_vpn_summary_error">Error: %1$s</string>
+
+    <string name="proxy_dashboard_title">Dual-Protocol Proxy</string>
+    <string name="proxy_vpn_session_name">Silly Girl Proxy</string>
+    <string name="proxy_notif_channel_name">Dual-Protocol Proxy Service</string>
+    <string name="proxy_notif_connecting">Connecting mihomo core…</string>
+    <string name="proxy_notif_connected">Connected</string>
+
+    <string name="proxy_status_disconnected">Disconnected</string>
+    <string name="proxy_status_connecting">Connecting…</string>
+    <string name="proxy_status_connected">Connected</string>
+    <string name="proxy_status_error">Connection Error</string>
+    <string name="proxy_action_connect">Connect</string>
+    <string name="proxy_action_disconnect">Disconnect</string>
+    <string name="proxy_action_manage">Manage</string>
+    <string name="proxy_action_preview_yaml">Preview YAML</string>
+    <string name="proxy_core_ready">mihomo core ready (%1$s)</string>
+    <string name="proxy_core_missing">libmihomo.so not bundled yet (run android/mihomo-bridge/build.sh)</string>
+
+    <string name="proxy_track_openvpn_title">OpenVPN Tunnel</string>
+    <string name="proxy_track_proxy_title">Proxy Node</string>
+    <string name="proxy_track_disabled">Disabled</string>
+    <string name="proxy_track_tap_to_switch">Tap to switch or disable</string>
+    <string name="proxy_select_disable">Disable (Not used)</string>
+    <string name="proxy_error_no_profile">Please select at least one OpenVPN or Proxy profile</string>
+    <string name="proxy_reloaded_toast">Configuration hot-reloaded</string>
+
+    <string name="proxy_routing_section_title">Routing &amp; Split Tunnel</string>
+    <string name="proxy_routing_mode_label">Routing Mode</string>
+    <string name="proxy_routing_parallel">Parallel Split (Internal → OpenVPN, External → Proxy)</string>
+    <string name="proxy_routing_chain_ovpn_over_proxy">Chain: OpenVPN over Proxy</string>
+    <string name="proxy_routing_chain_proxy_over_ovpn">Chain: Proxy over OpenVPN</string>
+    <string name="proxy_bypass_cn_title">Bypass China Mainland (GEOIP,CN)</string>
+    <string name="proxy_bypass_cn_summary">Route China mainland IPs directly</string>
+    <string name="proxy_ovpn_global_solo_title">Global OpenVPN when solo</string>
+    <string name="proxy_ovpn_global_solo_summary">When only OpenVPN is enabled, route all traffic through OpenVPN instead of internal CIDRs only</string>
+    <string name="proxy_internal_rules_title">Internal CIDRs &amp; Domains (OpenVPN)</string>
+    <string name="proxy_internal_rules_summary">%1$d CIDRs · %2$d domain suffixes</string>
+    <string name="proxy_internal_rules_edit_title">Edit Internal Rules</string>
+    <string name="proxy_internal_cidrs_hint">Internal CIDRs (one per line, e.g. 10.0.0.0/8)</string>
+    <string name="proxy_internal_domains_hint">Internal domain suffixes (one per line, e.g. corp.internal)</string>
+
+    <string name="proxy_openvpn_manage_title">OpenVPN Profiles</string>
+    <string name="proxy_openvpn_empty">No OpenVPN profiles yet.\nTap + to import a .ovpn file or paste .ovpn text.</string>
+    <string name="proxy_openvpn_import_file">Import .ovpn File</string>
+    <string name="proxy_openvpn_import_paste">Paste .ovpn Text</string>
+    <string name="proxy_openvpn_edit_auth">Edit Credentials &amp; DNS</string>
+    <string name="proxy_openvpn_export_ovpn">Export .ovpn File</string>
+    <string name="proxy_openvpn_export_yaml">Export mihomo YAML</string>
+    <string name="proxy_openvpn_export_creds_title">Include Username &amp; Password?</string>
+    <string name="proxy_openvpn_export_creds_msg">For security, credentials are excluded by default (only the auth-user-pass directive is exported). Include plaintext username and password in the exported .ovpn file?</string>
+    <string name="proxy_openvpn_export_without_creds">Without Password (Recommended)</string>
+    <string name="proxy_openvpn_export_with_creds">Include Plaintext</string>
+    <string name="proxy_openvpn_missing_ext_title">External Certificate File Required</string>
+    <string name="proxy_openvpn_missing_ext_msg">This .ovpn references external file \"%1$s\" (%2$s). Select the file to inline it into the profile.</string>
+    <string name="proxy_openvpn_pick_file">Select File</string>
+    <string name="proxy_openvpn_auth_prompt_title">OpenVPN Credentials</string>
+    <string name="proxy_openvpn_username_hint">Username (optional if using client cert)</string>
+    <string name="proxy_openvpn_password_hint">Password</string>
+    <string name="proxy_openvpn_dns_hint">Custom internal DNS (comma-separated, optional)</string>
+
+    <string name="proxy_nodes_manage_title">Proxy Nodes</string>
+    <string name="proxy_nodes_empty">No proxy nodes yet.\nTap + to import vless:// / trojan:// / vmess:// / ss:// / hysteria2:// links or a Clash/mihomo YAML file.</string>
+    <string name="proxy_nodes_import_uri">Import Share Link(s) / Subscription</string>
+    <string name="proxy_nodes_import_yaml">Import Clash / mihomo YAML File</string>
+    <string name="proxy_nodes_export_all_uri">Export All Share Links</string>
+    <string name="proxy_nodes_export_all_yaml">Export All as YAML File</string>
+    <string name="proxy_nodes_copy_uri">Copy Share Link</string>
+    <string name="proxy_nodes_show_qr">Show QR Code</string>
+    <string name="proxy_nodes_export_yaml">Export YAML Snippet</string>
+    <string name="proxy_nodes_no_uri">This node was imported from YAML and has no share URI</string>
+    <string name="proxy_action_select_active">Set as Active</string>
+    <string name="proxy_action_delete">Delete</string>
+    <string name="proxy_action_copy">Copy</string>
+    <string name="proxy_action_save">Save</string>
+    <string name="proxy_copied_toast">Copied to clipboard</string>
+    <string name="proxy_exported_toast">Exported successfully</string>
+    <string name="proxy_imported_count">Imported %1$d item(s)</string>
+    <string name="proxy_delete_confirm">Delete \"%1$s\"?</string>
 </resources>

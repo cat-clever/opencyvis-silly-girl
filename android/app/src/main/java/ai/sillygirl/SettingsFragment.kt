@@ -176,6 +176,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
         setupStartupPreferences()
         setupDebugLogsPreference()
         setupAcpPreference()
+        setupProxyVpnPreference()
         setupBackupPreferences()
         setupVersionInfo()
         refreshPairStatus("telegram")
@@ -194,6 +195,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
                 refreshPairStatus("dingtalk")
                 refreshAllImServiceStatuses()
                 refreshWebRemoteSummary()
+                refreshProxyVpnSummary()
             }
         }
     }
@@ -2501,6 +2503,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
         refreshAllImServiceStatuses()
         refreshDebugLogsSummary()
         refreshAcpSummary()
+        refreshProxyVpnSummary()
         refreshBatteryOptimizationStatus()
         updateController?.resumePendingInstallIfPermitted()
     }
@@ -2587,6 +2590,36 @@ class SettingsFragment : PreferenceFragmentCompat() {
         }
         findPreference<Preference>("manage_acp_servers_ai")?.summary = summary
         findPreference<Preference>("manage_acp_servers")?.summary = summary
+    }
+
+    private fun setupProxyVpnPreference() {
+        findPreference<Preference>("proxy_vpn_settings")?.onPreferenceClickListener =
+            Preference.OnPreferenceClickListener {
+                startActivity(Intent(requireContext(), ai.sillygirl.proxy.ProxyDashboardActivity::class.java))
+                true
+            }
+        refreshProxyVpnSummary()
+    }
+
+    private fun refreshProxyVpnSummary() {
+        val pref = findPreference<Preference>("proxy_vpn_settings") ?: return
+        val ctx = context ?: return
+        val status = ai.sillygirl.proxy.VpnStatusStore.read(ctx)
+        pref.summary = when (status.state) {
+            ai.sillygirl.proxy.VpnConnectionState.CONNECTED -> {
+                val active = listOfNotNull(
+                    status.activeOpenVpnName?.let { "OpenVPN: $it" },
+                    status.activeProxyName?.let { "Proxy: $it" },
+                ).joinToString(" · ").ifBlank { getString(R.string.proxy_notif_connected) }
+                getString(R.string.pref_proxy_vpn_summary_connected, active)
+            }
+            ai.sillygirl.proxy.VpnConnectionState.CONNECTING ->
+                getString(R.string.pref_proxy_vpn_summary_connecting)
+            ai.sillygirl.proxy.VpnConnectionState.ERROR ->
+                getString(R.string.pref_proxy_vpn_summary_error, status.errorMessage ?: "Unknown")
+            ai.sillygirl.proxy.VpnConnectionState.DISCONNECTED ->
+                getString(R.string.pref_proxy_vpn_summary_off)
+        }
     }
 
     private fun setupDebugLogsPreference() {
