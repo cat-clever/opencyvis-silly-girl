@@ -229,7 +229,7 @@ class ProxyDashboardActivity : BaseActivity() {
                     rawVer.equals("unknown version", ignoreCase = true) ||
                     rawVer.contains('/')
                 ) {
-                    "v1.19.29"
+                    "v1.19.34"
                 } else {
                     rawVer
                 }

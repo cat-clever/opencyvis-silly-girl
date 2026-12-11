@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
  */
 object SubscriptionFetcher {
 
-    private const val CLASH_META_UA = "clash.meta/v1.19.29"
+    private const val CLASH_META_UA = "clash.meta/v1.19.34"
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()

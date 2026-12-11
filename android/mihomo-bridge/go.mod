@@ -1,7 +1,7 @@
 module sillygirl/mihomo-bridge
 
-go 1.23.0
+go 1.23
 
 require (
-	github.com/metacubex/mihomo v1.19.29
+	github.com/metacubex/mihomo v1.19.34
 )
