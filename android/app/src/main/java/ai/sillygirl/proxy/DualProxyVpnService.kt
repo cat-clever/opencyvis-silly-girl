@@ -167,7 +167,7 @@ class DualProxyVpnService : VpnService() {
         }
 
         val homeDir = File(filesDir, "mihomo").apply { mkdirs() }
-        GeoDataManager.ensureBundledGeoIpExtracted(this)
+        GeoDataManager.ensureBundledGeoDataExtracted(this)
         val configFile = File(homeDir, "runtime_config.yaml")
         runCatching { configFile.writeText(yaml, Charsets.UTF_8) }
 

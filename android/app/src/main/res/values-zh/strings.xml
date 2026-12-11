@@ -1747,12 +1747,12 @@
     <string name="proxy_section_tunnels">双协议隧道</string>
     <string name="proxy_section_kernel">内核与 GeoIP 数据</string>
     <string name="proxy_kernel_version_title">mihomo 内核版本</string>
-    <string name="proxy_geoip_title">GeoIP 数据库（geoip.metadb）</string>
+    <string name="proxy_geoip_title">Geo 数据库（GeoIP / GeoSite / ASN）</string>
     <string name="proxy_geoip_ready">已就绪 · %1$s · 更新于 %2$s（点击在线更新）</string>
     <string name="proxy_geoip_missing">未安装 · 点击在线下载</string>
-    <string name="proxy_geoip_updating">正在下载最新 geoip.metadb…</string>
-    <string name="proxy_geoip_updated">GeoIP 数据库已更新（%1$s）</string>
-    <string name="proxy_geoip_update_failed">GeoIP 更新失败：%1$s</string>
+    <string name="proxy_geoip_updating">正在更新 GeoIP / GeoSite / ASN 数据库…</string>
+    <string name="proxy_geoip_updated">Geo 数据库已更新（%1$s）</string>
+    <string name="proxy_geoip_update_failed">Geo 数据库更新失败：%1$s</string>
 
     <string name="proxy_openvpn_edit_profile">编辑 OpenVPN 配置</string>
     <string name="proxy_field_server">服务器地址（域名 / IP）</string>

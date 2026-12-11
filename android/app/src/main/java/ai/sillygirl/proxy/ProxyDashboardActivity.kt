@@ -209,14 +209,14 @@ class ProxyDashboardActivity : BaseActivity() {
 
     private fun refreshGeoIpStatus() {
         lifecycleScope.launch {
-            val info = withContext(Dispatchers.IO) {
-                GeoDataManager.getInfo(this@ProxyDashboardActivity)
+            val summary = withContext(Dispatchers.IO) {
+                GeoDataManager.getSummary(this@ProxyDashboardActivity)
             }
-            geoIpStatusText.text = if (info.exists) {
+            geoIpStatusText.text = if (summary.readyCount > 0) {
                 getString(
                     R.string.proxy_geoip_ready,
-                    VpnStatusStore.formatBytes(info.sizeBytes),
-                    info.formatDate(),
+                    "${summary.readyCount}/${summary.totalCount} · ${VpnStatusStore.formatBytes(summary.totalSizeBytes)}",
+                    summary.formatDate(),
                 )
             } else {
                 getString(R.string.proxy_geoip_missing)
@@ -229,15 +229,15 @@ class ProxyDashboardActivity : BaseActivity() {
         toast(getString(R.string.proxy_geoip_updating))
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                GeoDataManager.updateFromNetwork(this@ProxyDashboardActivity)
+                GeoDataManager.updateAllFromNetwork(this@ProxyDashboardActivity)
             }
-            result.onSuccess { info ->
+            result.onSuccess { summary ->
                 geoIpStatusText.text = getString(
                     R.string.proxy_geoip_ready,
-                    VpnStatusStore.formatBytes(info.sizeBytes),
-                    info.formatDate(),
+                    "${summary.readyCount}/${summary.totalCount} · ${VpnStatusStore.formatBytes(summary.totalSizeBytes)}",
+                    summary.formatDate(),
                 )
-                toast(getString(R.string.proxy_geoip_updated, VpnStatusStore.formatBytes(info.sizeBytes)))
+                toast(getString(R.string.proxy_geoip_updated, VpnStatusStore.formatBytes(summary.totalSizeBytes)))
                 if (currentStatus.state == VpnConnectionState.CONNECTED) {
                     DualProxyVpnService.reload(this@ProxyDashboardActivity)
                 }

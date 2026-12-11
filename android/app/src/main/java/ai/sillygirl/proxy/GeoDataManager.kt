@@ -11,22 +11,32 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Manages the mihomo GeoIP database (`geoip.metadb`):
- * 1. Extracts the bundled `assets/mihomo/geoip.metadb` into `filesDir/mihomo/geoip.metadb`
- *    on first use so connecting never blocks on downloading GeoIP data.
- * 2. Allows the user to manually download/update the latest `geoip.metadb` from
- *    official MetaCubeX mirrors.
+ * Manages all mihomo Geo databases (`geoip.metadb`, `GeoSite.dat`, `GeoIP.dat`, `ASN.mmdb`):
+ * 1. Extracts all bundled files from `assets/mihomo/` into `filesDir/mihomo/` on first use
+ *    so connecting never blocks or fails trying to download Geo files from GitHub.
+ * 2. Allows the user to manually update all Geo databases from official MetaCubeX mirrors.
  */
 object GeoDataManager {
     private const val TAG = "GeoDataManager"
-    private const val ASSET_GEOIP_PATH = "mihomo/geoip.metadb"
-    private const val GEOIP_FILE_NAME = "geoip.metadb"
-    private const val MIN_VALID_BYTES = 100_000L
+    private const val ASSET_DIR = "mihomo"
 
-    private val MIRROR_URLS = listOf(
-        "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.metadb",
-        "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.metadb",
-        "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.metadb",
+    data class GeoAssetSpec(
+        val localFileName: String,
+        val remoteFileName: String,
+        val minValidBytes: Long,
+    )
+
+    val ALL_SPECS = listOf(
+        GeoAssetSpec("geoip.metadb", "geoip.metadb", 100_000L),
+        GeoAssetSpec("GeoSite.dat", "geosite.dat", 100_000L),
+        GeoAssetSpec("GeoIP.dat", "geoip.dat", 100_000L),
+        GeoAssetSpec("ASN.mmdb", "GeoLite2-ASN.mmdb", 100_000L),
+    )
+
+    private fun mirrorUrls(remoteFileName: String): List<String> = listOf(
+        "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/$remoteFileName",
+        "https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/$remoteFileName",
+        "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/$remoteFileName",
     )
 
     private val client: OkHttpClient by lazy {
@@ -38,72 +48,117 @@ object GeoDataManager {
             .build()
     }
 
-    data class GeoIpInfo(
-        val exists: Boolean,
-        val sizeBytes: Long,
+    data class GeoDataSummary(
+        val readyCount: Int,
+        val totalCount: Int,
+        val totalSizeBytes: Long,
         val lastModified: Long,
     ) {
+        val allReady: Boolean get() = readyCount == totalCount && totalCount > 0
+
         fun formatDate(): String {
             if (lastModified <= 0L) return ""
             return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(lastModified))
         }
     }
 
-    fun geoIpFile(context: Context): File =
-        File(File(context.applicationContext.filesDir, "mihomo").apply { mkdirs() }, GEOIP_FILE_NAME)
+    private fun mihomoDir(context: Context): File =
+        File(context.applicationContext.filesDir, "mihomo").apply { mkdirs() }
 
     /**
-     * Copies the bundled `geoip.metadb` from APK assets if not yet present in `filesDir/mihomo/`.
-     * Safe to call repeatedly; returns true if a valid `geoip.metadb` is available on disk.
+     * Copies all bundled Geo database files from APK `assets/mihomo/` into
+     * `filesDir/mihomo/` if missing or invalid. Safe to call repeatedly.
      */
-    fun ensureBundledGeoIpExtracted(context: Context): Boolean {
-        val target = geoIpFile(context)
-        if (target.exists() && target.length() >= MIN_VALID_BYTES) {
-            return true
-        }
-        return try {
-            val tmp = File(target.parentFile, "$GEOIP_FILE_NAME.extract.tmp")
-            context.applicationContext.assets.open(ASSET_GEOIP_PATH).use { input ->
-                tmp.outputStream().use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
+    fun ensureBundledGeoDataExtracted(context: Context): Int {
+        val dir = mihomoDir(context)
+        val assets = context.applicationContext.assets
+        var ready = 0
+
+        for (spec in ALL_SPECS) {
+            val target = File(dir, spec.localFileName)
+            if (target.exists() && target.length() >= spec.minValidBytes) {
+                ready++
+                continue
+            }
+            val tmp = File(dir, "${spec.localFileName}.extract.tmp")
+            val ok = try {
+                assets.open("$ASSET_DIR/${spec.localFileName}").use { input ->
+                    tmp.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
                 }
-            }
-            if (tmp.length() < MIN_VALID_BYTES) {
+                if (tmp.length() >= spec.minValidBytes) {
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
+                    Log.i(TAG, "Extracted bundled ${spec.localFileName} (${target.length()} bytes)")
+                    true
+                } else {
+                    tmp.delete()
+                    false
+                }
+            } catch (e: Exception) {
                 tmp.delete()
-                return false
+                Log.w(TAG, "Bundled asset ${spec.localFileName} not available: ${e.message}")
+                false
             }
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
-            Log.i(TAG, "Extracted bundled geoip.metadb (${target.length()} bytes)")
-            true
-        } catch (e: Exception) {
-            Log.w(TAG, "No bundled geoip.metadb asset available: ${e.message}")
-            false
+            if (ok) ready++
         }
+        return ready
     }
 
-    fun getInfo(context: Context): GeoIpInfo {
-        ensureBundledGeoIpExtracted(context)
-        val file = geoIpFile(context)
-        return if (file.exists() && file.length() > 0L) {
-            GeoIpInfo(true, file.length(), file.lastModified())
-        } else {
-            GeoIpInfo(false, 0L, 0L)
+    fun getSummary(context: Context): GeoDataSummary {
+        ensureBundledGeoDataExtracted(context)
+        val dir = mihomoDir(context)
+        var readyCount = 0
+        var totalSize = 0L
+        var latestMod = 0L
+        for (spec in ALL_SPECS) {
+            val f = File(dir, spec.localFileName)
+            if (f.exists() && f.length() >= spec.minValidBytes) {
+                readyCount++
+                totalSize += f.length()
+                if (f.lastModified() > latestMod) latestMod = f.lastModified()
+            }
         }
+        return GeoDataSummary(
+            readyCount = readyCount,
+            totalCount = ALL_SPECS.size,
+            totalSizeBytes = totalSize,
+            lastModified = latestMod,
+        )
     }
 
     /**
-     * Downloads the latest `geoip.metadb` from official MetaCubeX mirrors and
-     * atomically replaces `filesDir/mihomo/geoip.metadb`.
+     * Downloads the latest Geo databases (`geoip.metadb`, `GeoSite.dat`, `GeoIP.dat`, `ASN.mmdb`)
+     * from official MetaCubeX mirrors and atomically replaces local files.
      */
-    fun updateFromNetwork(context: Context): Result<GeoIpInfo> {
-        val target = geoIpFile(context)
-        val tmp = File(target.parentFile, "$GEOIP_FILE_NAME.download.tmp")
+    fun updateAllFromNetwork(context: Context): Result<GeoDataSummary> {
+        val dir = mihomoDir(context)
+        val errors = mutableListOf<String>()
+
+        for (spec in ALL_SPECS) {
+            val res = downloadSingleFile(dir, spec)
+            res.onFailure { err ->
+                errors += "${spec.localFileName}: ${err.message}"
+            }
+        }
+
+        val summary = getSummary(context)
+        return if (errors.isEmpty()) {
+            Result.success(summary)
+        } else {
+            Result.failure(IllegalStateException(errors.joinToString("\n")))
+        }
+    }
+
+    private fun downloadSingleFile(dir: File, spec: GeoAssetSpec): Result<File> {
+        val target = File(dir, spec.localFileName)
+        val tmp = File(dir, "${spec.localFileName}.download.tmp")
         var lastError: Throwable? = null
 
-        for (url in MIRROR_URLS) {
+        for (url in mirrorUrls(spec.remoteFileName)) {
             try {
                 val req = Request.Builder()
                     .url(url)
@@ -112,32 +167,32 @@ object GeoDataManager {
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        throw IllegalStateException("HTTP ${resp.code} ($url)")
+                        throw IllegalStateException("HTTP ${resp.code}")
                     }
-                    val body = resp.body ?: throw IllegalStateException("Empty body ($url)")
+                    val body = resp.body ?: throw IllegalStateException("Empty body")
                     body.byteStream().use { input ->
                         tmp.outputStream().use { output ->
                             input.copyTo(output, bufferSize = 64 * 1024)
                         }
                     }
                 }
-                if (tmp.length() < MIN_VALID_BYTES) {
+                if (tmp.length() < spec.minValidBytes) {
                     tmp.delete()
-                    throw IllegalStateException("Downloaded geoip.metadb too small (${tmp.length()} bytes)")
+                    throw IllegalStateException("File too small (${tmp.length()} bytes)")
                 }
                 if (!tmp.renameTo(target)) {
                     tmp.copyTo(target, overwrite = true)
                     tmp.delete()
                 }
                 target.setLastModified(System.currentTimeMillis())
-                Log.i(TAG, "Updated geoip.metadb from $url (${target.length()} bytes)")
-                return Result.success(GeoIpInfo(true, target.length(), target.lastModified()))
+                Log.i(TAG, "Updated ${spec.localFileName} from $url (${target.length()} bytes)")
+                return Result.success(target)
             } catch (e: Exception) {
                 tmp.delete()
                 lastError = e
-                Log.w(TAG, "GeoIP mirror failed ($url): ${e.message}")
+                Log.w(TAG, "Mirror failed for ${spec.localFileName} ($url): ${e.message}")
             }
         }
-        return Result.failure(lastError ?: IllegalStateException("所有 GeoIP 镜像下载失败"))
+        return Result.failure(lastError ?: IllegalStateException("下载失败"))
     }
 }

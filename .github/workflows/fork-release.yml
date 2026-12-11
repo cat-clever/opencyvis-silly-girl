@@ -69,13 +69,15 @@ jobs:
           ./android/mihomo-bridge/build.sh
           ls -lh android/app/src/main/jniLibs/arm64-v8a/libmihomo.so
 
-      - name: Bundle geoip.metadb into APK assets
+      - name: Bundle Geo databases (geoip.metadb, GeoSite.dat, GeoIP.dat, ASN.mmdb)
         run: |
           mkdir -p android/app/src/main/assets/mihomo
-          curl -fSL --retry 3 --retry-delay 2 \
-            "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.metadb" \
-            -o android/app/src/main/assets/mihomo/geoip.metadb
-          ls -lh android/app/src/main/assets/mihomo/geoip.metadb
+          BASE="https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download"
+          curl -fSL --retry 3 --retry-delay 2 "$BASE/geoip.metadb" -o android/app/src/main/assets/mihomo/geoip.metadb
+          curl -fSL --retry 3 --retry-delay 2 "$BASE/geosite.dat" -o android/app/src/main/assets/mihomo/GeoSite.dat
+          curl -fSL --retry 3 --retry-delay 2 "$BASE/geoip.dat" -o android/app/src/main/assets/mihomo/GeoIP.dat
+          curl -fSL --retry 3 --retry-delay 2 "$BASE/GeoLite2-ASN.mmdb" -o android/app/src/main/assets/mihomo/ASN.mmdb
+          ls -lh android/app/src/main/assets/mihomo/
 
       - name: Restore release signing keystore (optional on fork)
         env:

@@ -1791,12 +1791,12 @@
     <string name="proxy_section_tunnels">Dual-Protocol Tunnels</string>
     <string name="proxy_section_kernel">Kernel &amp; GeoIP Data</string>
     <string name="proxy_kernel_version_title">mihomo Kernel Version</string>
-    <string name="proxy_geoip_title">GeoIP Database (geoip.metadb)</string>
+    <string name="proxy_geoip_title">Geo Databases (GeoIP / GeoSite / ASN)</string>
     <string name="proxy_geoip_ready">Ready · %1$s · Updated %2$s (Tap to update)</string>
     <string name="proxy_geoip_missing">Not installed · Tap to download</string>
-    <string name="proxy_geoip_updating">Downloading latest geoip.metadb…</string>
-    <string name="proxy_geoip_updated">GeoIP database updated (%1$s)</string>
-    <string name="proxy_geoip_update_failed">GeoIP update failed: %1$s</string>
+    <string name="proxy_geoip_updating">Downloading latest GeoIP / GeoSite / ASN…</string>
+    <string name="proxy_geoip_updated">Geo databases updated (%1$s)</string>
+    <string name="proxy_geoip_update_failed">Geo update failed: %1$s</string>
 
     <string name="proxy_openvpn_edit_profile">Edit OpenVPN Profile</string>
     <string name="proxy_field_server">Server Address (Host / IP)</string>
