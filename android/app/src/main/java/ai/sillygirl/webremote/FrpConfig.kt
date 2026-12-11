@@ -12,6 +12,7 @@ data class FrpConfig(
     val localPort: Int,
     val proxyName: String,
     val tlsEnabled: Boolean,
+    val wssEnabled: Boolean = false,
 ) {
     enum class ValidationError {
         EMPTY_SERVER_ADDR,
@@ -52,6 +53,9 @@ data class FrpConfig(
             if (token.isNotEmpty()) {
                 append("auth.method = \"token\"\n")
                 append("auth.token = ").append(tomlString(token)).append('\n')
+            }
+            if (wssEnabled) {
+                append("transport.protocol = \"wss\"\n")
             }
             if (tlsEnabled) {
                 append("transport.tls.enable = true\n")

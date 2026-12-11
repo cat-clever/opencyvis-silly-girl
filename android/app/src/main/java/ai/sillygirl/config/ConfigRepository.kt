@@ -62,6 +62,7 @@ class ConfigRepository(context: Context) {
         private const val KEY_WEB_REMOTE_FRP_REMOTE_PORT = "web_remote_frp_remote_port"
         private const val KEY_WEB_REMOTE_FRP_PROXY_NAME = "web_remote_frp_proxy_name"
         private const val KEY_WEB_REMOTE_FRP_TLS_ENABLED = "web_remote_frp_tls_enabled"
+        private const val KEY_WEB_REMOTE_FRP_WSS_ENABLED = "web_remote_frp_wss_enabled"
 
         private const val KEY_VD_RESOLUTION = "vd_resolution"
         private const val KEY_VD_CUSTOM_WIDTH = "vd_custom_width"
@@ -459,6 +460,10 @@ class ConfigRepository(context: Context) {
     var webRemoteFrpTlsEnabled: Boolean
         get() = prefs.getBoolean(KEY_WEB_REMOTE_FRP_TLS_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_WEB_REMOTE_FRP_TLS_ENABLED, value).apply()
+
+    var webRemoteFrpWssEnabled: Boolean
+        get() = prefs.getBoolean(KEY_WEB_REMOTE_FRP_WSS_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_WEB_REMOTE_FRP_WSS_ENABLED, value).apply()
 
     // ── Virtual display resolution ─────────────────────────────────────
 

@@ -24,6 +24,7 @@ class FrpTest {
         localPort: Int = 6080,
         proxyName: String = "sillygirl-web",
         tlsEnabled: Boolean = false,
+        wssEnabled: Boolean = false,
     ) = FrpConfig(
         serverAddr = serverAddr,
         serverPort = serverPort,
@@ -32,6 +33,7 @@ class FrpTest {
         localPort = localPort,
         proxyName = proxyName,
         tlsEnabled = tlsEnabled,
+        wssEnabled = wssEnabled,
     )
 
     @Test
@@ -62,6 +64,7 @@ class FrpTest {
             serverAddr = "frp.example.com",
             token = "p@ss\"\\word\n",
             tlsEnabled = true,
+            wssEnabled = true,
         ).toToml(loginFailExit = true)
 
         assertTrue(toml.contains("serverAddr = \"frp.example.com\""))
@@ -69,6 +72,7 @@ class FrpTest {
         assertTrue(toml.contains("loginFailExit = true"))
         assertTrue(toml.contains("auth.method = \"token\""))
         assertTrue(toml.contains("auth.token = \"p@ss\\\"\\\\word \""))
+        assertTrue(toml.contains("transport.protocol = \"wss\""))
         assertTrue(toml.contains("transport.tls.enable = true"))
         assertTrue(toml.contains("type = \"tcp\""))
         assertTrue(toml.contains("localPort = 6080"))
@@ -80,6 +84,7 @@ class FrpTest {
         val toml = sampleConfig(token = "").toToml(loginFailExit = false)
         assertFalse(toml.contains("auth.method"))
         assertFalse(toml.contains("auth.token"))
+        assertFalse(toml.contains("transport.protocol"))
         assertFalse(toml.contains("transport.tls.enable"))
     }
 

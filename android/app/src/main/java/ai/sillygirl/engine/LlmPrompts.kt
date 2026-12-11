@@ -381,6 +381,28 @@ object LlmPrompts {
         }
     }
 
+    /**
+     * Inject the exact `/help` Markdown output into the system prompt so the AI
+     * knows the verbatim list of built-in `/` commands and enabled skill commands.
+     */
+    fun slashHelpPrompt(helpText: String): String {
+        val trimmed = helpText.trim()
+        if (trimmed.isEmpty()) return ""
+        return if (isChinese()) {
+            "<slash_commands_help>\n" +
+                "以下是用户发送 `/help` 时看到的完整原始内容（包含所有内置 `/` 命令与已启用的技能命令）。" +
+                "当用户询问有哪些快捷命令、`/help` 内容或某个 `/` 命令的用途时，请严格以此原始内容为准作答，不要编造不存在的命令：\n\n" +
+                trimmed +
+                "\n</slash_commands_help>"
+        } else {
+            "<slash_commands_help>\n" +
+                "Below is the exact original output shown when the user runs `/help` (listing all built-in `/` commands and enabled skill commands). " +
+                "When the user asks about available slash commands or `/help` content, answer strictly based on this content without inventing commands:\n\n" +
+                trimmed +
+                "\n</slash_commands_help>"
+        }
+    }
+
     private fun escapeXml(value: String): String = value
         .replace("&", "&amp;")
         .replace("<", "&lt;")

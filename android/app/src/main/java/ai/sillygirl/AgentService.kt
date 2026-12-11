@@ -2492,6 +2492,7 @@ class AgentService : Service() {
         localPort = config.webRemotePort,
         proxyName = config.webRemoteFrpProxyName,
         tlsEnabled = config.webRemoteFrpTlsEnabled,
+        wssEnabled = config.webRemoteFrpWssEnabled,
     )
 
     fun syncWebRemoteFrp() {

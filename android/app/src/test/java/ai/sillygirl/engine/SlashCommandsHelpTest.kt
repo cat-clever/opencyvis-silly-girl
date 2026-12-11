@@ -41,4 +41,14 @@ class SlashCommandsHelpTest {
 
         assertTrue(text.contains("### Skill Commands\nNo skills enabled."))
     }
+
+    @Test
+    fun `slashHelpPrompt wraps original help text for system prompt`() {
+        val raw = "### 内置命令\n- `/help` — 查看命令"
+        val block = LlmPrompts.slashHelpPrompt(raw)
+        assertTrue(block.startsWith("<slash_commands_help>"))
+        assertTrue(block.contains(raw))
+        assertTrue(block.endsWith("</slash_commands_help>"))
+        assertTrue(LlmPrompts.slashHelpPrompt("   ").isEmpty())
+    }
 }

@@ -1,9 +1,11 @@
 package ai.sillygirl.engine
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
 import ai.sillygirl.App
+import ai.sillygirl.R
 import ai.sillygirl.action.Action
 import ai.sillygirl.action.ActionExecutor
 import ai.sillygirl.action.AskUserQuestion
@@ -24,6 +26,7 @@ import ai.sillygirl.config.SubAgentRoster
 import ai.sillygirl.db.BundledSkills
 import ai.sillygirl.db.GlobalMemoryEntity
 import ai.sillygirl.db.GlobalMemoryRepository
+import ai.sillygirl.db.SkillEntity
 import ai.sillygirl.db.SkillRepository
 import ai.sillygirl.display.VirtualDisplayManager
 import ai.sillygirl.input.VirtualMouseCursor
@@ -173,6 +176,44 @@ class AgentEngine(
         /** How many compact-and-retry passes a single step may spend on overflow. */
         private const val MAX_CONTEXT_OVERFLOW_RECOVERIES = 2
         private const val VD_CAPTURE_MAX_ATTEMPTS = 8
+
+        /**
+         * Build the exact `/help` Markdown output shown in the app UI and
+         * injected into the main agent's system prompt.
+         */
+        fun buildAppSlashHelp(context: Context, skills: List<SkillEntity>): String {
+            val builtIn = listOf(
+                SlashCommands.HelpEntry("/help", context.getString(R.string.input_tool_help_desc)),
+                SlashCommands.HelpEntry("/acp <prompt>", context.getString(R.string.input_tool_acp_desc)),
+                SlashCommands.HelpEntry("/clear, /new", context.getString(R.string.input_tool_new_chat_desc)),
+                SlashCommands.HelpEntry("/compact", context.getString(R.string.input_tool_compact_desc)),
+                SlashCommands.HelpEntry("/memory", context.getString(R.string.input_tool_memory_desc)),
+                SlashCommands.HelpEntry("/context", context.getString(R.string.input_tool_context_desc)),
+                SlashCommands.HelpEntry("/status", context.getString(R.string.input_tool_status_desc)),
+                SlashCommands.HelpEntry("/view", context.getString(R.string.input_tool_view_desc)),
+                SlashCommands.HelpEntry("/stop", context.getString(R.string.input_tool_stop_desc)),
+                SlashCommands.HelpEntry("/history", context.getString(R.string.input_tool_history_desc)),
+            )
+            val skillEntries = skills.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }.map { skill ->
+                val description = skill.description.trim()
+                val subtitle = buildString {
+                    if (!skill.name.equals(skill.id, ignoreCase = true)) append(skill.name)
+                    if (description.isNotEmpty()) {
+                        if (isNotEmpty()) append(" · ")
+                        append(description)
+                    }
+                    if (isEmpty()) append(context.getString(R.string.input_tool_skill_fallback))
+                }
+                SlashCommands.HelpEntry("/${skill.id}", subtitle)
+            }
+            return SlashCommands.formatHelp(
+                builtInTitle = context.getString(R.string.slash_help_builtin_title),
+                builtInCommands = builtIn,
+                skillsTitle = context.getString(R.string.slash_help_skills_title),
+                skillCommands = skillEntries,
+                noSkillsText = context.getString(R.string.slash_help_no_skills),
+            )
+        }
         private const val VD_CAPTURE_RETRY_DELAY_MS = 300L
         private const val VD_IMAGE_READER_TIMEOUT_MS = 600L
         private const val VD_CAPTURE_RECOVERY_THRESHOLD = 3  // Launch home on VD after this many failures
@@ -592,15 +633,19 @@ class AgentEngine(
         usingVm = false
 
         val skillRepoForPrompt = skillRepository
-        val skillsBlock = if (skillRepoForPrompt != null) {
-            runCatching {
-                val enabled = skillRepoForPrompt.getEnabled()
-                LlmPrompts.skillsPrompt(
-                    skills = enabled.take(20),
-                    omittedNames = enabled.drop(20).map { it.name }
-                )
-            }.getOrDefault("")
+        val enabledSkillsForPrompt = if (skillRepoForPrompt != null) {
+            runCatching { skillRepoForPrompt.getEnabled() }.getOrDefault(emptyList())
+        } else emptyList()
+        val skillsBlock = if (enabledSkillsForPrompt.isNotEmpty()) {
+            LlmPrompts.skillsPrompt(
+                skills = enabledSkillsForPrompt.take(20),
+                omittedNames = enabledSkillsForPrompt.drop(20).map { it.name }
+            )
         } else ""
+        val slashHelpBlock = runCatching {
+            val ctx = App.appContext ?: App.agentService
+            ctx?.let { LlmPrompts.slashHelpPrompt(buildAppSlashHelp(it, enabledSkillsForPrompt)) }.orEmpty()
+        }.getOrDefault("")
         val rosterBlock = if (subAgentConfig.delegationEnabled && subAgentRunner != null) {
             LlmPrompts.subAgentsPrompt(
                 roster = subAgentConfig.roster,
@@ -623,6 +668,7 @@ class AgentEngine(
                 append(systemPrompt)
                 if (memoryBlock.isNotBlank()) append("\n\n").append(memoryBlock)
                 if (skillsBlock.isNotBlank()) append("\n\n").append(skillsBlock)
+                if (slashHelpBlock.isNotBlank()) append("\n\n").append(slashHelpBlock)
                 if (acpBlock.isNotBlank()) append("\n\n").append(acpBlock)
                 if (rosterBlock.isNotBlank()) append("\n\n").append(rosterBlock)
             }
