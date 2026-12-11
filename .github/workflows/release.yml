@@ -7,8 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.1.7)'
-        required: true
+        description: 'Release tag (leave empty to auto-use versionName from build.gradle.kts)'
+        required: false
+        default: ''
         type: string
 
 permissions:
@@ -114,11 +115,16 @@ jobs:
       - name: Determine release tag
         id: tag
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
           else
-            echo "name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+            VER="$(grep -E 'versionName\s*=' android/app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+            TAG="v${VER}"
           fi
+          echo "Resolved release tag: $TAG"
+          echo "name=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Prepare release artifacts
         run: |
@@ -127,11 +133,26 @@ jobs:
           cp android/app/build/outputs/apk/standard/release/app-standard-release.apk "release-assets/SillyGirl-${TAG}-standard.apk"
           ls -lh release-assets/
 
+      - name: Replace existing release & tag if present
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.tag.outputs.name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Existing release $TAG found — deleting before republishing..."
+            gh release delete "$TAG" --yes
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG"
+          git push -f origin "refs/tags/$TAG"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
           name: ${{ steps.tag.outputs.name }}
           generate_release_notes: true
+          make_latest: true
           files: |
             release-assets/SillyGirl-${{ steps.tag.outputs.name }}-standard.apk
