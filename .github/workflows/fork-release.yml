@@ -1,0 +1,153 @@
+name: Fork Build & Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (leave empty to auto-use versionName from build.gradle.kts)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Cache Android SDK, NDK & CMake
+        id: android-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-36
+            ${{ env.ANDROID_HOME }}/build-tools/35.0.0
+            ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+            ${{ env.ANDROID_HOME }}/cmake/3.22.1
+            ${{ env.ANDROID_HOME }}/licenses
+          key: android-sdk-36-bt35-ndk27.0.12077973-cmake3.22.1-v1
+
+      - name: Install SDK Platform 36, NDK & CMake
+        if: steps.android-sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          SDK_MANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDK_MANAGER" ]; then
+            SDK_MANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+          fi
+          yes | "$SDK_MANAGER" --licenses > /dev/null || true
+          "$SDK_MANAGER" "platforms;android-36" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-overwrite-existing: true
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+          cache-dependency-path: android/mihomo-bridge/go.mod
+
+      - name: Build mihomo native bridge (libmihomo.so)
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/27.0.12077973"
+          export TARGET_ABIS="arm64-v8a"
+          chmod +x android/mihomo-bridge/build.sh
+          ./android/mihomo-bridge/build.sh
+          ls -lh android/app/src/main/jniLibs/arm64-v8a/libmihomo.so
+
+      - name: Bundle geoip.metadb into APK assets
+        run: |
+          mkdir -p android/app/src/main/assets/mihomo
+          curl -fSL --retry 3 --retry-delay 2 \
+            "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.metadb" \
+            -o android/app/src/main/assets/mihomo/geoip.metadb
+          ls -lh android/app/src/main/assets/mihomo/geoip.metadb
+
+      - name: Restore release signing keystore (optional on fork)
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$RELEASE_STORE_PASSWORD" ]; then
+            echo "::notice::RELEASE_KEYSTORE_BASE64 or RELEASE_STORE_PASSWORD secret not set; falling back to default debug keystore."
+            exit 0
+          fi
+          mkdir -p android/keystore
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > android/keystore/release.jks
+          ls -lh android/keystore/release.jks
+          keytool -list -keystore android/keystore/release.jks -storepass "$RELEASE_STORE_PASSWORD" | grep -E "sillygirl|SHA-256|SHA256" || true
+
+      - name: Build Standard Release APK
+        working-directory: android
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ github.workspace }}/android/keystore/release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: sillygirl
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleStandardRelease \
+            -x lintVitalAnalyzeStandardRelease \
+            -x lintVitalReportStandardRelease \
+            -x lintVitalStandardRelease \
+            --build-cache \
+            --parallel \
+            --stacktrace \
+            -Dorg.gradle.java.home="${JAVA_HOME}" \
+            -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8"
+
+      - name: Determine release tag
+        id: tag
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            VER="$(grep -E 'versionName\s*=' android/app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+            TAG="v${VER}"
+          fi
+          echo "Resolved release tag: $TAG"
+          echo "name=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare release artifacts
+        run: |
+          TAG="${{ steps.tag.outputs.name }}"
+          mkdir -p release-assets
+          cp android/app/build/outputs/apk/standard/release/app-standard-release.apk "release-assets/SillyGirl-${TAG}-standard.apk"
+          ls -lh release-assets/
+
+      - name: Replace existing release & tag if present
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.tag.outputs.name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Existing release $TAG found — deleting before republishing..."
+            gh release delete "$TAG" --yes
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG"
+          git push -f origin "refs/tags/$TAG"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: ${{ steps.tag.outputs.name }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            release-assets/SillyGirl-${{ steps.tag.outputs.name }}-standard.apk
