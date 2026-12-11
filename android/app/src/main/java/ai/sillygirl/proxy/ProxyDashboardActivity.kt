@@ -10,8 +10,10 @@ import android.content.IntentFilter
 import android.net.VpnService
 import android.os.Bundle
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -69,6 +71,9 @@ class ProxyDashboardActivity : BaseActivity() {
     private var subscriptions: List<ProxySubscriptionEntity> = emptyList()
     private var currentStatus: VpnRuntimeStatus = VpnRuntimeStatus()
     private var suppressingSwitchEvents = false
+    private val testingDelayKeys = mutableSetOf<String>()
+    private var lastObservedDelaysUpdatedAt: Long = 0L
+    private val liveDialogRefreshers = mutableListOf<() -> Unit>()
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -321,6 +326,11 @@ class ProxyDashboardActivity : BaseActivity() {
         speedUpText.text = "↑ ${VpnStatusStore.formatSpeed(status.uploadSpeedBytes)} (${VpnStatusStore.formatBytes(status.uploadTotalBytes)})"
         speedDownText.text = "↓ ${VpnStatusStore.formatSpeed(status.downloadSpeedBytes)} (${VpnStatusStore.formatBytes(status.downloadTotalBytes)})"
 
+        if (status.delaysUpdatedAt != lastObservedDelaysUpdatedAt) {
+            lastObservedDelaysUpdatedAt = status.delaysUpdatedAt
+            testingDelayKeys.clear()
+        }
+
         val delays = status.parseNodeDelays()
         val activeProxyDelay = delays[ConfigSynthesizer.ALIAS_PROXY]
         val activeOvpnDelay = delays[ConfigSynthesizer.ALIAS_OPENVPN]
@@ -332,6 +342,7 @@ class ProxyDashboardActivity : BaseActivity() {
         }
 
         refreshProxyGroupsCard()
+        liveDialogRefreshers.toList().forEach { it.invoke() }
     }
 
     private fun resolveAvailableProxyGroups(): List<ProxyGroupSnapshot> {
@@ -367,9 +378,16 @@ class ProxyDashboardActivity : BaseActivity() {
         }
     }
 
+    private fun formatDelayTag(nodeName: String, delayMs: Int?): String = when {
+        nodeName in testingDelayKeys -> " [测试中...]"
+        delayMs == null -> ""
+        delayMs <= 0 -> " [超时]"
+        else -> " [${delayMs}ms]"
+    }
+
     private fun formatDelayTag(delayMs: Int?): String = when {
         delayMs == null -> ""
-        delayMs < 0 -> " [超时]"
+        delayMs <= 0 -> " [超时]"
         else -> " [${delayMs}ms]"
     }
 
@@ -575,54 +593,139 @@ class ProxyDashboardActivity : BaseActivity() {
     }
 
     private fun showLiveProxyGroupPicker() {
-        val groups = resolveAvailableProxyGroups()
+        var groups = resolveAvailableProxyGroups()
         if (groups.isEmpty()) return
-        val delays = currentStatus.parseNodeDelays()
-        val labels = groups.map { g ->
-            "${g.name}  →  ${g.now}${formatDelayTag(delays[g.now])}"
-        }.toTypedArray()
-        AlertDialog.Builder(this)
+
+        fun buildLabels(list: List<ProxyGroupSnapshot>): List<String> {
+            val delays = currentStatus.parseNodeDelays()
+            return list.map { g ->
+                "${g.name}  →  ${g.now}${formatDelayTag(g.now, delays[g.now])}"
+            }
+        }
+
+        val items = buildLabels(groups).toMutableList()
+        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, items)
+        val listView = ListView(this).apply {
+            this.adapter = adapter
+            dividerHeight = 1
+        }
+
+        val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.proxy_groups_title)
-            .setItems(labels) { _, which ->
-                showGroupNodePicker(groups[which])
-            }
-            .setNeutralButton(R.string.proxy_action_test_delay) { _, _ ->
-                testPrimaryGroupDelays()
-            }
+            .setView(listView)
+            .setNeutralButton(R.string.proxy_action_test_delay, null)
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
+            .create()
 
-    private fun showGroupNodePicker(group: ProxyGroupSnapshot) {
-        val delays = currentStatus.parseNodeDelays()
-        val displayItems = group.all.map { n ->
-            "$n${formatDelayTag(delays[n])}"
-        }.toTypedArray()
-        val curIdx = group.all.indexOf(group.now).coerceAtLeast(0)
+        val refresher: () -> Unit = {
+            groups = resolveAvailableProxyGroups()
+            items.clear()
+            items.addAll(buildLabels(groups))
+            adapter.notifyDataSetChanged()
+        }
 
-        AlertDialog.Builder(this)
-            .setTitle(group.name)
-            .setSingleChoiceItems(displayItems, curIdx) { d, nodeIdx ->
-                val chosen = group.all[nodeIdx]
-                repository.preferences.setGroupSelection(group.name, chosen)
-                if (currentStatus.state == VpnConnectionState.CONNECTED) {
-                    DualProxyVpnService.selectProxyGroup(this, group.name, chosen)
-                }
-                refreshProxyGroupsCard()
-                toast(getString(R.string.proxy_groups_switched, group.name, chosen))
-                d.dismiss()
-            }
-            .setNeutralButton(R.string.proxy_action_test_delay) { _, _ ->
+        listView.setOnItemClickListener { _, _, which, _ ->
+            groups.getOrNull(which)?.let { showGroupNodePicker(it) }
+        }
+
+        dialog.setOnShowListener {
+            liveDialogRefreshers += refresher
+            // Override Neutral button click after show() so tapping "测试延迟" does NOT dismiss the dialog.
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
                 if (currentStatus.state != VpnConnectionState.CONNECTED) {
                     toast(getString(R.string.proxy_delay_need_connect))
                 } else {
                     val url = repository.preferences.current().delayTestUrl
-                    DualProxyVpnService.testGroupDelays(this, group.name, url)
+                    groups.forEach { g ->
+                        g.all.filter { it != "DIRECT" && it != "REJECT" && it != "PASS" }
+                            .forEach { testingDelayKeys += it }
+                        DualProxyVpnService.testGroupDelays(this, g.name, url)
+                    }
+                    refresher()
                     toast(getString(R.string.proxy_delay_testing))
                 }
             }
+        }
+        dialog.setOnDismissListener {
+            liveDialogRefreshers -= refresher
+        }
+        dialog.show()
+    }
+
+    private fun showGroupNodePicker(initialGroup: ProxyGroupSnapshot) {
+        val groupName = initialGroup.name
+
+        fun currentGroup(): ProxyGroupSnapshot =
+            resolveAvailableProxyGroups().firstOrNull { it.name == groupName } ?: initialGroup
+
+        fun buildDisplayItems(g: ProxyGroupSnapshot): List<String> {
+            val delays = currentStatus.parseNodeDelays()
+            return g.all.map { n ->
+                if (n == "DIRECT" || n == "REJECT" || n == "PASS") {
+                    n
+                } else {
+                    "$n${formatDelayTag(n, delays[n])}"
+                }
+            }
+        }
+
+        var group = currentGroup()
+        val items = buildDisplayItems(group).toMutableList()
+        val adapter = ArrayAdapter(this, android.R.layout.select_dialog_singlechoice, items)
+        val listView = ListView(this).apply {
+            this.adapter = adapter
+            choiceMode = ListView.CHOICE_MODE_SINGLE
+            val curIdx = group.all.indexOf(group.now)
+            if (curIdx >= 0) setItemChecked(curIdx, true)
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(groupName)
+            .setView(listView)
+            .setNeutralButton(R.string.proxy_action_test_delay, null)
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .create()
+
+        val refresher: () -> Unit = {
+            group = currentGroup()
+            items.clear()
+            items.addAll(buildDisplayItems(group))
+            adapter.notifyDataSetChanged()
+            val curIdx = group.all.indexOf(group.now)
+            if (curIdx >= 0) listView.setItemChecked(curIdx, true)
+        }
+
+        listView.setOnItemClickListener { _, _, nodeIdx, _ ->
+            val chosen = group.all.getOrNull(nodeIdx) ?: return@setOnItemClickListener
+            repository.preferences.setGroupSelection(groupName, chosen)
+            if (currentStatus.state == VpnConnectionState.CONNECTED) {
+                DualProxyVpnService.selectProxyGroup(this, groupName, chosen)
+            }
+            refreshProxyGroupsCard()
+            toast(getString(R.string.proxy_groups_switched, groupName, chosen))
+            dialog.dismiss()
+        }
+
+        dialog.setOnShowListener {
+            liveDialogRefreshers += refresher
+            // Override Neutral button click after show() so tapping "测试延迟" keeps dialog open and refreshes live.
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+                if (currentStatus.state != VpnConnectionState.CONNECTED) {
+                    toast(getString(R.string.proxy_delay_need_connect))
+                } else {
+                    val url = repository.preferences.current().delayTestUrl
+                    group.all.filter { it != "DIRECT" && it != "REJECT" && it != "PASS" }
+                        .forEach { testingDelayKeys += it }
+                    refresher()
+                    DualProxyVpnService.testGroupDelays(this, groupName, url)
+                    toast(getString(R.string.proxy_delay_testing))
+                }
+            }
+        }
+        dialog.setOnDismissListener {
+            liveDialogRefreshers -= refresher
+        }
+        dialog.show()
     }
 
     private fun showProxyLogsDialog() {

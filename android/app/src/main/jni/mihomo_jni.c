@@ -88,6 +88,34 @@ static void release_go_string(char* str) {
     }
 }
 
+/* Convert a standard UTF-8 jbyteArray into a null-terminated C string (caller frees). */
+static char* jbytes_to_cstr(JNIEnv* env, jbyteArray arr) {
+    if (arr == NULL) {
+        char* empty = (char*) malloc(1);
+        if (empty != NULL) empty[0] = '\0';
+        return empty;
+    }
+    jsize len = (*env)->GetArrayLength(env, arr);
+    char* buf = (char*) malloc((size_t) len + 1);
+    if (buf == NULL) return NULL;
+    if (len > 0) {
+        (*env)->GetByteArrayRegion(env, arr, 0, len, (jbyte*) buf);
+    }
+    buf[len] = '\0';
+    return buf;
+}
+
+/* Convert a null-terminated standard UTF-8 C string into a jbyteArray. */
+static jbyteArray cstr_to_jbytes(JNIEnv* env, const char* str) {
+    if (str == NULL) return NULL;
+    jsize len = (jsize) strlen(str);
+    jbyteArray out = (*env)->NewByteArray(env, len);
+    if (out != NULL && len > 0) {
+        (*env)->SetByteArrayRegion(env, out, 0, len, (const jbyte*) str);
+    }
+    return out;
+}
+
 static int protect_trampoline(int fd) {
     if (g_jvm == NULL || g_native_class == NULL || g_on_protect_method == NULL) {
         return 0;
@@ -178,12 +206,12 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeInitProtectCallback(JNIEnv* env, jobj
     return JNI_TRUE;
 }
 
-JNIEXPORT jstring JNICALL
+JNIEXPORT jbyteArray JNICALL
 Java_ai_sillygirl_proxy_MihomoNative_nativeStartCore(
     JNIEnv* env,
     jobject thiz,
-    jstring homeDir,
-    jstring configYaml,
+    jbyteArray homeDirUtf8,
+    jbyteArray configYamlUtf8,
     jint tunFd
 ) {
     (void) thiz;
@@ -194,7 +222,7 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeStartCore(
     pthread_mutex_unlock(&g_lib_mutex);
 
     if (!ok || start_fn == NULL) {
-        return (*env)->NewStringUTF(
+        return cstr_to_jbytes(
             env,
             "mihomo 内核库 libmihomo.so 未内置，请运行 android/mihomo-bridge/build.sh 编译并打包"
         );
@@ -204,27 +232,27 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeStartCore(
         protect_reg(protect_trampoline);
     }
 
-    const char* c_home = (*env)->GetStringUTFChars(env, homeDir, NULL);
-    const char* c_yaml = (*env)->GetStringUTFChars(env, configYaml, NULL);
+    char* c_home = jbytes_to_cstr(env, homeDirUtf8);
+    char* c_yaml = jbytes_to_cstr(env, configYamlUtf8);
 
-    char* err = start_fn(c_home, c_yaml, (int) tunFd);
+    char* err = start_fn(c_home ? c_home : "", c_yaml ? c_yaml : "", (int) tunFd);
 
-    (*env)->ReleaseStringUTFChars(env, homeDir, c_home);
-    (*env)->ReleaseStringUTFChars(env, configYaml, c_yaml);
+    free(c_home);
+    free(c_yaml);
 
     if (err == NULL) {
         return NULL;
     }
-    jstring result = (*env)->NewStringUTF(env, err);
+    jbyteArray result = cstr_to_jbytes(env, err);
     release_go_string(err);
     return result;
 }
 
-JNIEXPORT jstring JNICALL
+JNIEXPORT jbyteArray JNICALL
 Java_ai_sillygirl_proxy_MihomoNative_nativeReloadConfig(
     JNIEnv* env,
     jobject thiz,
-    jstring configYaml
+    jbyteArray configYamlUtf8
 ) {
     (void) thiz;
     pthread_mutex_lock(&g_lib_mutex);
@@ -233,17 +261,17 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeReloadConfig(
     pthread_mutex_unlock(&g_lib_mutex);
 
     if (!ok || reload_fn == NULL) {
-        return (*env)->NewStringUTF(env, "mihomo 内核未加载，无法热重载配置");
+        return cstr_to_jbytes(env, "mihomo 内核未加载，无法热重载配置");
     }
 
-    const char* c_yaml = (*env)->GetStringUTFChars(env, configYaml, NULL);
-    char* err = reload_fn(c_yaml);
-    (*env)->ReleaseStringUTFChars(env, configYaml, c_yaml);
+    char* c_yaml = jbytes_to_cstr(env, configYamlUtf8);
+    char* err = reload_fn(c_yaml ? c_yaml : "");
+    free(c_yaml);
 
     if (err == NULL) {
         return NULL;
     }
-    jstring result = (*env)->NewStringUTF(env, err);
+    jbyteArray result = cstr_to_jbytes(env, err);
     release_go_string(err);
     return result;
 }
@@ -293,7 +321,7 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeGetTrafficStats(JNIEnv* env, jobject 
     return result;
 }
 
-JNIEXPORT jstring JNICALL
+JNIEXPORT jbyteArray JNICALL
 Java_ai_sillygirl_proxy_MihomoNative_nativeGetProxyGroups(JNIEnv* env, jobject thiz) {
     (void) thiz;
     pthread_mutex_lock(&g_lib_mutex);
@@ -301,23 +329,23 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeGetProxyGroups(JNIEnv* env, jobject t
     pthread_mutex_unlock(&g_lib_mutex);
 
     if (fn == NULL) {
-        return (*env)->NewStringUTF(env, "[]");
+        return cstr_to_jbytes(env, "[]");
     }
     char* raw = fn();
     if (raw == NULL) {
-        return (*env)->NewStringUTF(env, "[]");
+        return cstr_to_jbytes(env, "[]");
     }
-    jstring result = (*env)->NewStringUTF(env, raw);
+    jbyteArray result = cstr_to_jbytes(env, raw);
     release_go_string(raw);
     return result;
 }
 
-JNIEXPORT jstring JNICALL
+JNIEXPORT jbyteArray JNICALL
 Java_ai_sillygirl_proxy_MihomoNative_nativeSelectProxyGroup(
     JNIEnv* env,
     jobject thiz,
-    jstring groupName,
-    jstring proxyName
+    jbyteArray groupNameUtf8,
+    jbyteArray proxyNameUtf8
 ) {
     (void) thiz;
     pthread_mutex_lock(&g_lib_mutex);
@@ -325,20 +353,20 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeSelectProxyGroup(
     pthread_mutex_unlock(&g_lib_mutex);
 
     if (fn == NULL) {
-        return (*env)->NewStringUTF(env, "内核不支持策略组切换");
+        return cstr_to_jbytes(env, "内核不支持策略组切换");
     }
-    const char* c_group = (*env)->GetStringUTFChars(env, groupName, NULL);
-    const char* c_proxy = (*env)->GetStringUTFChars(env, proxyName, NULL);
+    char* c_group = jbytes_to_cstr(env, groupNameUtf8);
+    char* c_proxy = jbytes_to_cstr(env, proxyNameUtf8);
 
-    char* err = fn(c_group, c_proxy);
+    char* err = fn(c_group ? c_group : "", c_proxy ? c_proxy : "");
 
-    (*env)->ReleaseStringUTFChars(env, groupName, c_group);
-    (*env)->ReleaseStringUTFChars(env, proxyName, c_proxy);
+    free(c_group);
+    free(c_proxy);
 
     if (err == NULL) {
         return NULL;
     }
-    jstring result = (*env)->NewStringUTF(env, err);
+    jbyteArray result = cstr_to_jbytes(env, err);
     release_go_string(err);
     return result;
 }
@@ -361,12 +389,12 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeSetDebugLogEnabled(
     }
 }
 
-JNIEXPORT jstring JNICALL
+JNIEXPORT jbyteArray JNICALL
 Java_ai_sillygirl_proxy_MihomoNative_nativeTestProxyDelay(
     JNIEnv* env,
     jobject thiz,
-    jstring proxyName,
-    jstring testUrl,
+    jbyteArray proxyNameUtf8,
+    jbyteArray testUrlUtf8,
     jint timeoutMs
 ) {
     (void) thiz;
@@ -375,30 +403,30 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeTestProxyDelay(
     pthread_mutex_unlock(&g_lib_mutex);
 
     if (fn == NULL) {
-        return (*env)->NewStringUTF(env, "{\"delay\":-1,\"error\":\"not supported\"}");
+        return cstr_to_jbytes(env, "{\"delay\":-1,\"error\":\"not supported\"}");
     }
-    const char* c_proxy = (*env)->GetStringUTFChars(env, proxyName, NULL);
-    const char* c_url = (*env)->GetStringUTFChars(env, testUrl, NULL);
+    char* c_proxy = jbytes_to_cstr(env, proxyNameUtf8);
+    char* c_url = jbytes_to_cstr(env, testUrlUtf8);
 
-    char* raw = fn(c_proxy, c_url, (int) timeoutMs);
+    char* raw = fn(c_proxy ? c_proxy : "", c_url ? c_url : "", (int) timeoutMs);
 
-    (*env)->ReleaseStringUTFChars(env, proxyName, c_proxy);
-    (*env)->ReleaseStringUTFChars(env, testUrl, c_url);
+    free(c_proxy);
+    free(c_url);
 
     if (raw == NULL) {
-        return (*env)->NewStringUTF(env, "{\"delay\":-1}");
+        return cstr_to_jbytes(env, "{\"delay\":-1}");
     }
-    jstring result = (*env)->NewStringUTF(env, raw);
+    jbyteArray result = cstr_to_jbytes(env, raw);
     release_go_string(raw);
     return result;
 }
 
-JNIEXPORT jstring JNICALL
+JNIEXPORT jbyteArray JNICALL
 Java_ai_sillygirl_proxy_MihomoNative_nativeTestGroupDelays(
     JNIEnv* env,
     jobject thiz,
-    jstring groupName,
-    jstring testUrl,
+    jbyteArray groupNameUtf8,
+    jbyteArray testUrlUtf8,
     jint timeoutMs
 ) {
     (void) thiz;
@@ -407,20 +435,20 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeTestGroupDelays(
     pthread_mutex_unlock(&g_lib_mutex);
 
     if (fn == NULL) {
-        return (*env)->NewStringUTF(env, "{}");
+        return cstr_to_jbytes(env, "{}");
     }
-    const char* c_group = (*env)->GetStringUTFChars(env, groupName, NULL);
-    const char* c_url = (*env)->GetStringUTFChars(env, testUrl, NULL);
+    char* c_group = jbytes_to_cstr(env, groupNameUtf8);
+    char* c_url = jbytes_to_cstr(env, testUrlUtf8);
 
-    char* raw = fn(c_group, c_url, (int) timeoutMs);
+    char* raw = fn(c_group ? c_group : "", c_url ? c_url : "", (int) timeoutMs);
 
-    (*env)->ReleaseStringUTFChars(env, groupName, c_group);
-    (*env)->ReleaseStringUTFChars(env, testUrl, c_url);
+    free(c_group);
+    free(c_url);
 
     if (raw == NULL) {
-        return (*env)->NewStringUTF(env, "{}");
+        return cstr_to_jbytes(env, "{}");
     }
-    jstring result = (*env)->NewStringUTF(env, raw);
+    jbyteArray result = cstr_to_jbytes(env, raw);
     release_go_string(raw);
     return result;
 }

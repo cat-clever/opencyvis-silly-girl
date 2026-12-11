@@ -80,7 +80,12 @@ object MihomoNative {
      */
     fun startCore(homeDir: String, configYaml: String, tunFd: Int): String? {
         if (!jniLoaded) return "JNI 桥接库 libmihomo_jni.so 未加载"
-        return nativeStartCore(homeDir, configYaml, tunFd)
+        val errBytes = nativeStartCore(
+            homeDir.toByteArray(Charsets.UTF_8),
+            configYaml.toByteArray(Charsets.UTF_8),
+            tunFd,
+        )
+        return errBytes?.toString(Charsets.UTF_8)
     }
 
     /**
@@ -89,7 +94,8 @@ object MihomoNative {
      */
     fun reloadConfig(configYaml: String): String? {
         if (!jniLoaded) return "JNI 桥接库 libmihomo_jni.so 未加载"
-        return nativeReloadConfig(configYaml)
+        val errBytes = nativeReloadConfig(configYaml.toByteArray(Charsets.UTF_8))
+        return errBytes?.toString(Charsets.UTF_8)
     }
 
     fun stopCore() {
@@ -122,13 +128,18 @@ object MihomoNative {
 
     fun getProxyGroupsJson(): String {
         if (!jniLoaded) return "[]"
-        return runCatching { nativeGetProxyGroups() }.getOrNull() ?: "[]"
+        val bytes = runCatching { nativeGetProxyGroups() }.getOrNull() ?: return "[]"
+        return bytes.toString(Charsets.UTF_8).ifBlank { "[]" }
     }
 
     fun selectProxyGroup(groupName: String, proxyName: String): String? {
         if (!jniLoaded) return "JNI 桥接库未加载"
-        return runCatching { nativeSelectProxyGroup(groupName, proxyName) }
-            .getOrElse { it.message ?: "切换策略组失败" }
+        return runCatching {
+            nativeSelectProxyGroup(
+                groupName.toByteArray(Charsets.UTF_8),
+                proxyName.toByteArray(Charsets.UTF_8),
+            )?.toString(Charsets.UTF_8)
+        }.getOrElse { it.message ?: "切换策略组失败" }
     }
 
     fun setDebugLogEnabled(enabled: Boolean) {
@@ -139,13 +150,25 @@ object MihomoNative {
 
     fun testProxyDelay(proxyName: String, testUrl: String, timeoutMs: Int = 5000): Int {
         if (!jniLoaded) return -1
-        val raw = runCatching { nativeTestProxyDelay(proxyName, testUrl, timeoutMs) }.getOrNull() ?: return -1
+        val raw = runCatching {
+            nativeTestProxyDelay(
+                proxyName.toByteArray(Charsets.UTF_8),
+                testUrl.toByteArray(Charsets.UTF_8),
+                timeoutMs,
+            )?.toString(Charsets.UTF_8)
+        }.getOrNull() ?: return -1
         return runCatching { JSONObject(raw).optInt("delay", -1) }.getOrDefault(-1)
     }
 
     fun testGroupDelays(groupName: String, testUrl: String, timeoutMs: Int = 5000): Map<String, Int> {
         if (!jniLoaded) return emptyMap()
-        val raw = runCatching { nativeTestGroupDelays(groupName, testUrl, timeoutMs) }.getOrNull() ?: return emptyMap()
+        val raw = runCatching {
+            nativeTestGroupDelays(
+                groupName.toByteArray(Charsets.UTF_8),
+                testUrl.toByteArray(Charsets.UTF_8),
+                timeoutMs,
+            )?.toString(Charsets.UTF_8)
+        }.getOrNull() ?: return emptyMap()
         return runCatching {
             val obj = JSONObject(raw)
             val map = linkedMapOf<String, Int>()
@@ -161,14 +184,14 @@ object MihomoNative {
     private external fun nativeIsCoreAvailable(): Boolean
     private external fun nativeGetCoreVersion(): String
     private external fun nativeInitProtectCallback(): Boolean
-    private external fun nativeStartCore(homeDir: String, configYaml: String, tunFd: Int): String?
-    private external fun nativeReloadConfig(configYaml: String): String?
+    private external fun nativeStartCore(homeDirUtf8: ByteArray, configYamlUtf8: ByteArray, tunFd: Int): ByteArray?
+    private external fun nativeReloadConfig(configYamlUtf8: ByteArray): ByteArray?
     private external fun nativeStopCore()
     private external fun nativeNotifyNetworkChanged()
     private external fun nativeGetTrafficStats(): String?
-    private external fun nativeGetProxyGroups(): String?
-    private external fun nativeSelectProxyGroup(groupName: String, proxyName: String): String?
+    private external fun nativeGetProxyGroups(): ByteArray?
+    private external fun nativeSelectProxyGroup(groupNameUtf8: ByteArray, proxyNameUtf8: ByteArray): ByteArray?
     private external fun nativeSetDebugLogEnabled(enabled: Boolean)
-    private external fun nativeTestProxyDelay(proxyName: String, testUrl: String, timeoutMs: Int): String?
-    private external fun nativeTestGroupDelays(groupName: String, testUrl: String, timeoutMs: Int): String?
+    private external fun nativeTestProxyDelay(proxyNameUtf8: ByteArray, testUrlUtf8: ByteArray, timeoutMs: Int): ByteArray?
+    private external fun nativeTestGroupDelays(groupNameUtf8: ByteArray, testUrlUtf8: ByteArray, timeoutMs: Int): ByteArray?
 }

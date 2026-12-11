@@ -26,6 +26,7 @@ import (
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/listener"
 	mihomolog "github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
@@ -115,6 +116,9 @@ func StartCore(homeDir *C.char, configYaml *C.char, tunFd C.int) *C.char {
 	yamlStr := C.GoString(configYaml)
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		if int(tunFd) >= 0 {
+			_ = syscall.Close(int(tunFd))
+		}
 		return C.CString(fmt.Sprintf("mkdir homeDir failed: %v", err))
 	}
 	currentHomeDir = dir
@@ -125,6 +129,9 @@ func StartCore(homeDir *C.char, configYaml *C.char, tunFd C.int) *C.char {
 
 	cfg, err := executor.ParseWithBytes([]byte(yamlStr))
 	if err != nil {
+		if int(tunFd) >= 0 {
+			_ = syscall.Close(int(tunFd))
+		}
 		return C.CString(fmt.Sprintf("parse config failed: %v", err))
 	}
 
@@ -163,13 +170,20 @@ func ReloadConfig(configYaml *C.char) *C.char {
 	}
 
 	if cfg.General != nil && currentTunFd >= 0 {
-		cfg.General.Tun.Enable = true
-		cfg.General.Tun.Stack = constant.TunGvisor
-		cfg.General.Tun.MTU = 9000
-		cfg.General.Tun.FileDescriptor = currentTunFd
-		cfg.General.Tun.AutoRoute = false
-		cfg.General.Tun.AutoRedirect = false
-		cfg.General.Tun.AutoDetectInterface = false
+		// Preserve the exact active TUN config so ReCreateTun sees tunConf.Equal(LastTunConf)
+		// and reuses the live Android VpnService fd without closing/reopening it.
+		activeTun := listener.GetTunConf()
+		if activeTun.Enable && activeTun.FileDescriptor >= 0 {
+			cfg.General.Tun = activeTun
+		} else {
+			cfg.General.Tun.Enable = true
+			cfg.General.Tun.Stack = constant.TunGvisor
+			cfg.General.Tun.MTU = 9000
+			cfg.General.Tun.FileDescriptor = currentTunFd
+			cfg.General.Tun.AutoRoute = false
+			cfg.General.Tun.AutoRedirect = false
+			cfg.General.Tun.AutoDetectInterface = false
+		}
 	}
 
 	executor.ApplyConfig(cfg, false)
@@ -286,6 +300,19 @@ func SelectProxyGroup(groupName *C.char, proxyName *C.char) *C.char {
 	if err := sel.Set(pName); err != nil {
 		return C.CString(err.Error())
 	}
+	// Close stale non-OpenVPN connections so browsers pick up the newly selected node immediately.
+	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
+		info := c.Info()
+		if info != nil {
+			for _, chain := range info.Chain {
+				if chain == "ACTIVE_OPENVPN" {
+					return true
+				}
+			}
+		}
+		_ = c.Close()
+		return true
+	})
 	return nil
 }
 

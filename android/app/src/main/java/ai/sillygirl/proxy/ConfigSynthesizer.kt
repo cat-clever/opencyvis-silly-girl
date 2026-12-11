@@ -173,6 +173,10 @@ object ConfigSynthesizer {
                     // Replaced by Android-managed TUN / JNI control / log level
                     continue
                 }
+                "dns" -> {
+                    sb.appendLine(sanitizeSubscriptionDnsBlock(rawBlock, openVpn, state))
+                    sb.appendLine()
+                }
                 "proxies" -> {
                     emittedProxies = true
                     val body = if (chainProxiesOverOvpn) {
@@ -316,6 +320,89 @@ object ConfigSynthesizer {
         sb.appendLine("  auto-route: false")
         sb.appendLine("  auto-redirect: false")
         sb.appendLine("  auto-detect-interface: false")
+    }
+
+    private fun sanitizeSubscriptionDnsBlock(
+        rawBlock: String,
+        openVpn: OpenVpnProfileEntity?,
+        state: ActiveSelectionState,
+    ): String {
+        val out = mutableListOf<String>()
+        var hasEnable = false
+        var hasListen = false
+        var hasEnhancedMode = false
+        var hasFakeIpRange = false
+
+        val lines = rawBlock.lines()
+        for ((idx, line) in lines.withIndex()) {
+            if (idx == 0) {
+                out += "dns:"
+                continue
+            }
+            val trimmed = line.trim()
+            val indent = line.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+            if (indent in 1..4 && !trimmed.startsWith("-") && !trimmed.startsWith("#")) {
+                val key = trimmed.substringBefore(':').trim().lowercase()
+                when (key) {
+                    "enable" -> {
+                        hasEnable = true
+                        out += "  enable: true"
+                        continue
+                    }
+                    "listen" -> {
+                        hasListen = true
+                        // Android non-root cannot bind privileged port 53; use 1053 (TUN dns-hijack handles :53)
+                        out += "  listen: 0.0.0.0:1053"
+                        continue
+                    }
+                    "enhanced-mode" -> {
+                        hasEnhancedMode = true
+                        // Force fake-ip so TUN routes blocked domains (e.g. google.com) without local GFW DNS failure
+                        out += "  enhanced-mode: fake-ip"
+                        continue
+                    }
+                    "fake-ip-range" -> {
+                        hasFakeIpRange = true
+                        out += "  fake-ip-range: 198.18.0.1/16"
+                        continue
+                    }
+                }
+            }
+            out += line
+        }
+
+        // Insert missing Android-required DNS directives right after "dns:"
+        val inserts = mutableListOf<String>()
+        if (!hasEnable) inserts += "  enable: true"
+        if (!hasListen) inserts += "  listen: 0.0.0.0:1053"
+        if (!hasEnhancedMode) inserts += "  enhanced-mode: fake-ip"
+        if (!hasFakeIpRange) inserts += "  fake-ip-range: 198.18.0.1/16"
+        if (inserts.isNotEmpty() && out.isNotEmpty()) {
+            out.addAll(1, inserts)
+        }
+
+        // Append OpenVPN internal domain DNS policy if not already present
+        val customDnsList = openVpn?.customDns
+            ?.split(',', ';', ' ')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        if (openVpn != null && customDnsList.isNotEmpty() && state.internalDomains.isNotEmpty()) {
+            val dnsInline = "[${customDnsList.joinToString(", ")}]"
+            val policyIdx = out.indexOfFirst { it.trim().startsWith("nameserver-policy:") }
+            val entries = state.internalDomains
+                .map { it.trim().removePrefix(".") }
+                .filter { it.isNotEmpty() }
+                .map { "    \"+.$it\": $dnsInline" }
+            if (policyIdx >= 0) {
+                out.addAll(policyIdx + 1, entries)
+            } else {
+                out += "  nameserver-policy:"
+                out.addAll(entries)
+            }
+        }
+
+        return out.joinToString("\n").trimEnd()
     }
 
     private fun appendDefaultDnsBlock(

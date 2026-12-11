@@ -35,6 +35,7 @@ data class VpnRuntimeStatus(
     val downloadTotalBytes: Long = 0L,
     val proxyGroupsJson: String = "[]",
     val nodeDelaysJson: String = "{}",
+    val delaysUpdatedAt: Long = 0L,
     val updatedAt: Long = 0L,
 ) {
     fun parseNodeDelays(): Map<String, Int> = try {
@@ -91,6 +92,7 @@ object VpnStatusStore {
             put("downloadTotalBytes", status.downloadTotalBytes)
             put("proxyGroupsJson", status.proxyGroupsJson)
             put("nodeDelaysJson", status.nodeDelaysJson)
+            put("delaysUpdatedAt", status.delaysUpdatedAt)
             put("updatedAt", System.currentTimeMillis())
         }
         val target = statusFile(context)
@@ -122,6 +124,7 @@ object VpnStatusStore {
                 downloadTotalBytes = json.optLong("downloadTotalBytes", 0L),
                 proxyGroupsJson = json.optString("proxyGroupsJson", "[]").ifBlank { "[]" },
                 nodeDelaysJson = json.optString("nodeDelaysJson", "{}").ifBlank { "{}" },
+                delaysUpdatedAt = json.optLong("delaysUpdatedAt", 0L),
                 updatedAt = json.optLong("updatedAt", 0L),
             )
         } catch (_: Exception) {

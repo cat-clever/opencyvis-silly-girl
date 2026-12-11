@@ -130,7 +130,7 @@ class DualProxyVpnService : VpnService() {
                 if (isConnected) {
                     serviceScope.launch { reloadConfigInPlace() }
                 }
-                return START_STICKY
+                return stickyStartMode()
             }
             ACTION_SELECT_GROUP -> {
                 val g = intent.getStringExtra(EXTRA_GROUP_NAME).orEmpty()
@@ -153,7 +153,7 @@ class DualProxyVpnService : VpnService() {
                         )
                     }
                 }
-                return START_STICKY
+                return stickyStartMode()
             }
             ACTION_TEST_GROUP_DELAYS -> {
                 val g = intent.getStringExtra(EXTRA_GROUP_NAME).orEmpty()
@@ -163,10 +163,11 @@ class DualProxyVpnService : VpnService() {
                     serviceScope.launch {
                         ProxyLogStore.append(this@DualProxyVpnService, "INFO", "Testing group [$g] delays via $u")
                         val delays = MihomoNative.testGroupDelays(g, u, 5000)
+                        ProxyLogStore.append(this@DualProxyVpnService, "INFO", "Group [$g] delay test done (${delays.size} nodes)")
                         mergeAndPublishDelays(delays)
                     }
                 }
-                return START_STICKY
+                return stickyStartMode()
             }
             ACTION_TEST_PROXY_DELAY -> {
                 val p = intent.getStringExtra(EXTRA_PROXY_NAME).orEmpty()
@@ -176,12 +177,26 @@ class DualProxyVpnService : VpnService() {
                     serviceScope.launch {
                         ProxyLogStore.append(this@DualProxyVpnService, "INFO", "Testing proxy [$p] delay via $u")
                         val delay = MihomoNative.testProxyDelay(p, u, 5000)
+                        ProxyLogStore.append(this@DualProxyVpnService, "INFO", "Proxy [$p] delay: ${if (delay > 0) "${delay}ms" else "timeout"}")
                         mergeAndPublishDelays(mapOf(p to delay))
                     }
                 }
-                return START_STICKY
+                return stickyStartMode()
             }
-            ACTION_START, null -> {
+            ACTION_START -> {
+                userInitiatedStop = false
+                reconnectJob?.cancel()
+                reconnectJob = null
+                promoteForeground(getString(R.string.proxy_notif_connecting))
+                serviceScope.launch { startVpn() }
+                return if (ProxyPreferences(this).current().autoReconnect) START_STICKY else START_NOT_STICKY
+            }
+            null -> {
+                // System restarted the service after process kill: only auto-connect if user enabled autoReconnect.
+                if (!ProxyPreferences(this).current().autoReconnect) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 userInitiatedStop = false
                 reconnectJob?.cancel()
                 reconnectJob = null
@@ -263,16 +278,19 @@ class DualProxyVpnService : VpnService() {
             return
         }
 
-        tunInterface = pfd
+        // Transfer fd ownership to mihomo (detachFd) so ParcelFileDescriptor never double-closes
+        // the fd after mihomo's sing-tun closes it on Shutdown() (avoids Android fdsan SIGABRT).
+        val detachedTunFd = pfd.detachFd()
+        tunInterface = null
         MihomoNative.setDebugLogEnabled(selection.debugLogEnabled)
         MihomoNative.setProtectHandler { fd -> protect(fd) }
         ProxyLogStore.append(
             this,
             "INFO",
-            "Starting mihomo core (tunFd=${pfd.fd}, openVpn=${currentOpenVpnName ?: "none"}, proxy=${currentProxyName ?: "none"}, mode=${selection.routingMode.storageValue})",
+            "Starting mihomo core (tunFd=$detachedTunFd, openVpn=${currentOpenVpnName ?: "none"}, proxy=${currentProxyName ?: "none"}, mode=${selection.routingMode.storageValue})",
         )
 
-        val startErr = MihomoNative.startCore(homeDir.absolutePath, yaml, pfd.fd)
+        val startErr = MihomoNative.startCore(homeDir.absolutePath, yaml, detachedTunFd)
         if (startErr != null) {
             Log.e(TAG, "MihomoNative.startCore failed: $startErr")
             ProxyLogStore.appendAlways(this, "ERROR", "startCore failed: $startErr")
@@ -415,8 +433,10 @@ class DualProxyVpnService : VpnService() {
         stopSelf()
     }
 
+    private fun stickyStartMode(): Int =
+        if (ProxyPreferences(this).current().autoReconnect) START_STICKY else START_NOT_STICKY
+
     private fun mergeAndPublishDelays(newDelays: Map<String, Int>) {
-        if (newDelays.isEmpty()) return
         val cur = VpnStatusStore.read(this)
         val merged = cur.parseNodeDelays().toMutableMap()
         merged.putAll(newDelays)
@@ -424,7 +444,13 @@ class DualProxyVpnService : VpnService() {
         for ((k, v) in merged) {
             json.put(k, v)
         }
-        VpnStatusStore.write(this, cur.copy(nodeDelaysJson = json.toString()))
+        VpnStatusStore.write(
+            this,
+            cur.copy(
+                nodeDelaysJson = json.toString(),
+                delaysUpdatedAt = System.currentTimeMillis(),
+            ),
+        )
     }
 
     private fun applySavedGroupSelections(selections: Map<String, String>) {
@@ -453,7 +479,7 @@ class DualProxyVpnService : VpnService() {
                 if (!isConnected) break
                 val stats = MihomoNative.getTrafficStats()
                 val groupsJson = MihomoNative.getProxyGroupsJson()
-                val prevDelaysJson = VpnStatusStore.read(this@DualProxyVpnService).nodeDelaysJson
+                val prev = VpnStatusStore.read(this@DualProxyVpnService)
                 VpnStatusStore.write(
                     this@DualProxyVpnService,
                     VpnRuntimeStatus(
@@ -465,7 +491,8 @@ class DualProxyVpnService : VpnService() {
                         uploadTotalBytes = stats.uploadTotalBytes,
                         downloadTotalBytes = stats.downloadTotalBytes,
                         proxyGroupsJson = groupsJson,
-                        nodeDelaysJson = prevDelaysJson,
+                        nodeDelaysJson = prev.nodeDelaysJson,
+                        delaysUpdatedAt = prev.delaysUpdatedAt,
                     )
                 )
             }
