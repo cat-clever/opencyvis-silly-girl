@@ -1774,4 +1774,23 @@
     <string name="proxy_groups_title">Live Strategy Groups</string>
     <string name="proxy_groups_summary">%1$d selectable group(s) · Tap to switch node</string>
     <string name="proxy_groups_switched">Switched %1$s → %2$s</string>
+
+    <string name="proxy_section_tunnels">Dual-Protocol Tunnels</string>
+    <string name="proxy_section_kernel">Kernel &amp; GeoIP Data</string>
+    <string name="proxy_kernel_version_title">mihomo Kernel Version</string>
+    <string name="proxy_geoip_title">GeoIP Database (geoip.metadb)</string>
+    <string name="proxy_geoip_ready">Ready · %1$s · Updated %2$s (Tap to update)</string>
+    <string name="proxy_geoip_missing">Not installed · Tap to download</string>
+    <string name="proxy_geoip_updating">Downloading latest geoip.metadb…</string>
+    <string name="proxy_geoip_updated">GeoIP database updated (%1$s)</string>
+    <string name="proxy_geoip_update_failed">GeoIP update failed: %1$s</string>
+
+    <string name="proxy_openvpn_edit_profile">Edit OpenVPN Profile</string>
+    <string name="proxy_field_server">Server Address (Host / IP)</string>
+    <string name="proxy_field_port">Port</string>
+    <string name="proxy_field_proto">Protocol (udp / tcp)</string>
+    <string name="proxy_field_cipher">Cipher</string>
+    <string name="proxy_field_auth">Auth Digest</string>
+    <string name="proxy_nodes_edit">Edit Node Config</string>
+    <string name="proxy_nodes_edit_yaml_label">Full Node YAML (all protocol fields editable)</string>
 </resources>

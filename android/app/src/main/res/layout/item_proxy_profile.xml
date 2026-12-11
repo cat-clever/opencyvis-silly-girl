@@ -3,11 +3,13 @@
     android:id="@+id/card_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="10dp"
+    android:layout_marginBottom="8dp"
+    android:minHeight="68dp"
     android:orientation="horizontal"
     android:gravity="center_vertical"
-    android:background="@drawable/bg_ai_profile_card"
-    android:padding="14dp">
+    android:background="@drawable/bg_settings_card"
+    android:paddingHorizontal="16dp"
+    android:paddingVertical="13dp">
 
     <View
         android:id="@+id/view_active_dot"
@@ -35,9 +37,7 @@
                 android:layout_weight="1"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:textSize="15sp"
-                android:textColor="@color/on_surface"
-                android:fontFamily="sans-serif-medium" />
+                android:textAppearance="@style/TextAppearance.SillyGirl.SettingsTitle" />
 
             <TextView
                 android:id="@+id/text_badge"
@@ -46,9 +46,9 @@
                 android:layout_marginStart="8dp"
                 android:paddingHorizontal="8dp"
                 android:paddingVertical="2dp"
-                android:background="@drawable/bg_ai_badge_provider"
+                android:background="@drawable/bg_settings_icon"
                 android:textSize="11sp"
-                android:textColor="@color/on_surface_medium"
+                android:textColor="@color/settings_summary"
                 android:fontFamily="sans-serif-medium" />
         </LinearLayout>
 
@@ -56,10 +56,17 @@
             android:id="@+id/text_endpoint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="3dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textSize="12.5sp"
-            android:textColor="@color/on_surface_medium" />
+            android:textAppearance="@style/TextAppearance.SillyGirl.SettingsSummary" />
     </LinearLayout>
+
+    <ImageView
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:layout_marginStart="6dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_settings_chevron"
+        android:tint="@color/settings_chevron" />
 </LinearLayout>

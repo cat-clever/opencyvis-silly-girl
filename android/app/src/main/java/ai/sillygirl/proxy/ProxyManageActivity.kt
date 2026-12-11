@@ -3,13 +3,16 @@ package ai.sillygirl.proxy
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Bitmap
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -228,6 +231,7 @@ class ProxyManageActivity : BaseActivity() {
     private fun showNodeActions(profile: ProxyProfileEntity) {
         val options = arrayOf(
             getString(R.string.proxy_action_select_active),
+            getString(R.string.proxy_nodes_edit),
             getString(R.string.proxy_nodes_copy_uri),
             getString(R.string.proxy_nodes_show_qr),
             getString(R.string.proxy_nodes_export_yaml),
@@ -245,7 +249,8 @@ class ProxyManageActivity : BaseActivity() {
                             toast(getString(R.string.proxy_reloaded_toast))
                         }
                     }
-                    1 -> {
+                    1 -> showEditNodeDialog(profile)
+                    2 -> {
                         val uri = profile.rawShareUri
                         if (uri.isNullOrBlank()) {
                             toast(getString(R.string.proxy_nodes_no_uri))
@@ -253,7 +258,7 @@ class ProxyManageActivity : BaseActivity() {
                             copyToClipboard(profile.name, uri)
                         }
                     }
-                    2 -> {
+                    3 -> {
                         val uri = profile.rawShareUri
                         if (uri.isNullOrBlank()) {
                             toast(getString(R.string.proxy_nodes_no_uri))
@@ -261,16 +266,159 @@ class ProxyManageActivity : BaseActivity() {
                             showQrDialog(profile.name, uri)
                         }
                     }
-                    3 -> {
+                    4 -> {
                         pendingExportContent = ProxyExporter.exportToMihomoYaml(listOf(profile))
                         val safeName = profile.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "proxy" }
                         exportYamlLauncher.launch("$safeName.yaml")
                     }
-                    4 -> confirmDelete(profile)
+                    5 -> confirmDelete(profile)
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    private fun showEditNodeDialog(profile: ProxyProfileEntity) {
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+
+        fun addField(label: String, initial: String, inputTypeFlags: Int = InputType.TYPE_CLASS_TEXT): EditText {
+            val tv = TextView(this).apply {
+                text = label
+                textSize = 12f
+                setTextColor(getColor(R.color.settings_summary))
+                setPadding(0, (8 * resources.displayMetrics.density).toInt(), 0, 0)
+            }
+            val et = EditText(this).apply {
+                setSingleLine(true)
+                inputType = inputTypeFlags
+                setText(initial)
+            }
+            container.addView(tv)
+            container.addView(et)
+            return et
+        }
+
+        val nameInput = addField("节点名称", profile.name)
+        val typeInput = addField("协议类型 (vless / trojan / vmess / ss / hysteria2)", profile.type)
+        val serverInput = addField(getString(R.string.proxy_field_server), profile.server)
+        val portInput = addField(getString(R.string.proxy_field_port), profile.port.toString(), InputType.TYPE_CLASS_NUMBER)
+
+        val yamlLabel = TextView(this).apply {
+            text = getString(R.string.proxy_nodes_edit_yaml_label)
+            textSize = 12f
+            setTextColor(getColor(R.color.settings_summary))
+            setPadding(0, (12 * resources.displayMetrics.density).toInt(), 0, 0)
+        }
+        val yamlInput = EditText(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 12.5f
+            minLines = 8
+            maxLines = 18
+            setText(profile.yamlSnippet)
+        }
+        container.addView(yamlLabel)
+        container.addView(yamlInput)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.proxy_nodes_edit)
+            .setView(ScrollView(this).apply { addView(container) })
+            .setPositiveButton(R.string.proxy_action_save, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val newName = nameInput.text.toString().trim()
+                val newType = typeInput.text.toString().trim().lowercase()
+                val newServer = serverInput.text.toString().trim()
+                val newPort = portInput.text.toString().trim().toIntOrNull()
+                val rawYaml = yamlInput.text.toString().trim()
+
+                if (newName.isEmpty() || newType.isEmpty() || newServer.isEmpty()) {
+                    toast("名称、协议类型与服务器地址不能为空")
+                    return@setOnClickListener
+                }
+                if (newPort == null || newPort !in 1..65535) {
+                    toast("端口必须在 1-65535 之间")
+                    return@setOnClickListener
+                }
+                if (rawYaml.isEmpty()) {
+                    toast("YAML 配置不能为空")
+                    return@setOnClickListener
+                }
+
+                // Sync edited top-level fields back into yamlSnippet so both stay consistent
+                val syncedYaml = syncTopLevelYamlFields(
+                    yamlSnippet = rawYaml,
+                    name = newName,
+                    type = newType,
+                    server = newServer,
+                    port = newPort,
+                )
+
+                val updated = profile.copy(
+                    name = newName,
+                    type = newType,
+                    server = newServer,
+                    port = newPort,
+                    yamlSnippet = syncedYaml,
+                )
+
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) {
+                        repository.saveProxyProfile(updated)
+                    }
+                    dialog.dismiss()
+                    loadProfiles()
+                    if (repository.preferences.current().selectedProxyId == updated.id &&
+                        VpnStatusStore.read(this@ProxyManageActivity).state == VpnConnectionState.CONNECTED
+                    ) {
+                        DualProxyVpnService.reload(this@ProxyManageActivity)
+                        toast(getString(R.string.proxy_reloaded_toast))
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun syncTopLevelYamlFields(
+        yamlSnippet: String,
+        name: String,
+        type: String,
+        server: String,
+        port: Int,
+    ): String {
+        val updates = linkedMapOf(
+            "name" to OvpnExporter.yamlQuote(name),
+            "type" to type,
+            "server" to OvpnExporter.yamlQuote(server),
+            "port" to port.toString(),
+        )
+        val seen = mutableSetOf<String>()
+        val result = mutableListOf<String>()
+
+        for (line in yamlSnippet.lines()) {
+            val isTopLevel = line.isNotEmpty() && !line.startsWith(" ") && !line.startsWith("\t")
+            if (isTopLevel && line.contains(':')) {
+                val key = line.substringBefore(':').trim().lowercase()
+                val replacement = updates[key]
+                if (replacement != null) {
+                    result += "$key: $replacement"
+                    seen += key
+                    continue
+                }
+            }
+            result += line
+        }
+
+        // Prepend any missing required fields
+        val missing = updates.filterKeys { it !in seen }.map { (k, v) -> "$k: $v" }
+        return (missing + result).joinToString("\n").trimEnd()
     }
 
     private fun showQrDialog(title: String, payload: String) {
@@ -386,9 +534,7 @@ private class ProxyNodeAdapter(
             activeDot.setBackgroundResource(
                 if (isActive) R.drawable.bg_ai_radio_active else R.drawable.bg_ai_radio_inactive
             )
-            cardRoot.setBackgroundResource(
-                if (isActive) R.drawable.bg_ai_profile_card_active else R.drawable.bg_ai_profile_card
-            )
+            cardRoot.setBackgroundResource(R.drawable.bg_settings_card)
             itemView.setOnClickListener { onClick(item) }
             itemView.setOnLongClickListener {
                 onLongClick(item)

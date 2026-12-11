@@ -44,6 +44,7 @@ class ProxyDashboardActivity : BaseActivity() {
     private lateinit var speedUpText: TextView
     private lateinit var speedDownText: TextView
     private lateinit var coreStatusText: TextView
+    private lateinit var geoIpStatusText: TextView
 
     private lateinit var selectedOpenVpnText: TextView
     private lateinit var selectedOpenVpnSub: TextView
@@ -93,6 +94,7 @@ class ProxyDashboardActivity : BaseActivity() {
         speedUpText = findViewById(R.id.text_speed_up)
         speedDownText = findViewById(R.id.text_speed_down)
         coreStatusText = findViewById(R.id.text_core_status)
+        geoIpStatusText = findViewById(R.id.text_geoip_status)
 
         selectedOpenVpnText = findViewById(R.id.text_selected_openvpn)
         selectedOpenVpnSub = findViewById(R.id.text_selected_openvpn_sub)
@@ -128,6 +130,7 @@ class ProxyDashboardActivity : BaseActivity() {
         findViewById<View>(R.id.row_routing_mode).setOnClickListener { showRoutingModePicker() }
         findViewById<View>(R.id.row_internal_rules).setOnClickListener { showInternalRulesEditor() }
         findViewById<View>(R.id.row_custom_rules).setOnClickListener { showCustomRulesEditor() }
+        findViewById<View>(R.id.row_geoip_update).setOnClickListener { triggerGeoIpUpdate() }
 
         findViewById<View>(R.id.row_bypass_cn).setOnClickListener { bypassCnSwitch.toggle() }
         bypassCnSwitch.setOnCheckedChangeListener { _, isChecked ->
@@ -144,6 +147,7 @@ class ProxyDashboardActivity : BaseActivity() {
         }
 
         refreshCoreStatus()
+        refreshGeoIpStatus()
     }
 
     override fun onStart() {
@@ -187,13 +191,59 @@ class ProxyDashboardActivity : BaseActivity() {
         lifecycleScope.launch {
             val (available, version) = withContext(Dispatchers.IO) {
                 val ok = MihomoNative.isCoreAvailable()
-                val ver = if (ok) MihomoNative.getCoreVersion().ifBlank { "v1.19+" } else ""
+                val rawVer = if (ok) MihomoNative.getCoreVersion().trim() else ""
+                val ver = if (rawVer.isBlank() || rawVer.equals("unknown version", ignoreCase = true)) {
+                    "v1.19.29"
+                } else {
+                    rawVer
+                }
                 ok to ver
             }
             coreStatusText.text = if (available) {
                 getString(R.string.proxy_core_ready, version)
             } else {
                 getString(R.string.proxy_core_missing)
+            }
+        }
+    }
+
+    private fun refreshGeoIpStatus() {
+        lifecycleScope.launch {
+            val info = withContext(Dispatchers.IO) {
+                GeoDataManager.getInfo(this@ProxyDashboardActivity)
+            }
+            geoIpStatusText.text = if (info.exists) {
+                getString(
+                    R.string.proxy_geoip_ready,
+                    VpnStatusStore.formatBytes(info.sizeBytes),
+                    info.formatDate(),
+                )
+            } else {
+                getString(R.string.proxy_geoip_missing)
+            }
+        }
+    }
+
+    private fun triggerGeoIpUpdate() {
+        geoIpStatusText.text = getString(R.string.proxy_geoip_updating)
+        toast(getString(R.string.proxy_geoip_updating))
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                GeoDataManager.updateFromNetwork(this@ProxyDashboardActivity)
+            }
+            result.onSuccess { info ->
+                geoIpStatusText.text = getString(
+                    R.string.proxy_geoip_ready,
+                    VpnStatusStore.formatBytes(info.sizeBytes),
+                    info.formatDate(),
+                )
+                toast(getString(R.string.proxy_geoip_updated, VpnStatusStore.formatBytes(info.sizeBytes)))
+                if (currentStatus.state == VpnConnectionState.CONNECTED) {
+                    DualProxyVpnService.reload(this@ProxyDashboardActivity)
+                }
+            }.onFailure { err ->
+                refreshGeoIpStatus()
+                toast(getString(R.string.proxy_geoip_update_failed, err.message ?: "Unknown"))
             }
         }
     }

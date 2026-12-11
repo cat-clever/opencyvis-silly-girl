@@ -380,9 +380,7 @@ private class SubscriptionAdapter(
             activeDot.setBackgroundResource(
                 if (isActive) R.drawable.bg_ai_radio_active else R.drawable.bg_ai_radio_inactive
             )
-            cardRoot.setBackgroundResource(
-                if (isActive) R.drawable.bg_ai_profile_card_active else R.drawable.bg_ai_profile_card
-            )
+            cardRoot.setBackgroundResource(R.drawable.bg_settings_card)
             itemView.setOnClickListener { onClick(item) }
             itemView.setOnLongClickListener {
                 onLongClick(item)

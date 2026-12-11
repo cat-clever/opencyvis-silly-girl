@@ -26,6 +26,9 @@ ABIS="${TARGET_ABIS:-arm64-v8a}"
 
 cd "$SCRIPT_DIR"
 go mod tidy
+MIHOMO_VERSION="$(awk '/github\.com\/metacubex\/mihomo[[:space:]]/{print $2; exit}' go.mod)"
+MIHOMO_VERSION="${MIHOMO_VERSION:-v1.19.29}"
+echo "Resolved mihomo version: $MIHOMO_VERSION"
 
 for ABI in $ABIS; do
     case "$ABI" in
@@ -58,7 +61,7 @@ for ABI in $ABIS; do
     go build \
         -tags "with_gvisor" \
         -trimpath \
-        -ldflags "-s -w -checklinkname=0" \
+        -ldflags "-s -w -checklinkname=0 -X 'github.com/metacubex/mihomo/constant.Version=${MIHOMO_VERSION}'" \
         -buildmode=c-shared \
         -o "$OUT_DIR/libmihomo.so" \
         .

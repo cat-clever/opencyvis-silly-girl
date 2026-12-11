@@ -1730,4 +1730,23 @@
     <string name="proxy_groups_title">策略组节点切换</string>
     <string name="proxy_groups_summary">%1$d 个可切换策略组 · 点击实时切换节点</string>
     <string name="proxy_groups_switched">已切换 %1$s → %2$s</string>
+
+    <string name="proxy_section_tunnels">双协议隧道</string>
+    <string name="proxy_section_kernel">内核与 GeoIP 数据</string>
+    <string name="proxy_kernel_version_title">mihomo 内核版本</string>
+    <string name="proxy_geoip_title">GeoIP 数据库（geoip.metadb）</string>
+    <string name="proxy_geoip_ready">已就绪 · %1$s · 更新于 %2$s（点击在线更新）</string>
+    <string name="proxy_geoip_missing">未安装 · 点击在线下载</string>
+    <string name="proxy_geoip_updating">正在下载最新 geoip.metadb…</string>
+    <string name="proxy_geoip_updated">GeoIP 数据库已更新（%1$s）</string>
+    <string name="proxy_geoip_update_failed">GeoIP 更新失败：%1$s</string>
+
+    <string name="proxy_openvpn_edit_profile">编辑 OpenVPN 配置</string>
+    <string name="proxy_field_server">服务器地址（域名 / IP）</string>
+    <string name="proxy_field_port">端口</string>
+    <string name="proxy_field_proto">传输协议（udp / tcp）</string>
+    <string name="proxy_field_cipher">加密算法（cipher）</string>
+    <string name="proxy_field_auth">认证摘要（auth）</string>
+    <string name="proxy_nodes_edit">编辑节点全部配置</string>
+    <string name="proxy_nodes_edit_yaml_label">完整节点 YAML 配置（可编辑所有协议字段）</string>
 </resources>

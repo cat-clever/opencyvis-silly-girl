@@ -234,7 +234,7 @@ class OpenVpnManageActivity : BaseActivity() {
     private fun showProfileActions(profile: OpenVpnProfileEntity) {
         val options = arrayOf(
             getString(R.string.proxy_action_select_active),
-            getString(R.string.proxy_openvpn_edit_auth),
+            getString(R.string.proxy_openvpn_edit_profile),
             getString(R.string.proxy_openvpn_export_ovpn),
             getString(R.string.proxy_openvpn_export_yaml),
             getString(R.string.proxy_action_delete),
@@ -272,38 +272,98 @@ class OpenVpnManageActivity : BaseActivity() {
                 orientation = LinearLayout.VERTICAL
                 setPadding(pad, pad / 2, pad, 0)
             }
-            val nameInput = EditText(this@OpenVpnManageActivity).apply {
-                hint = "配置名称"
-                setSingleLine(true)
-                setText(decrypted.name)
+            fun addLabeledInput(label: String, initial: String, hintText: String, inputTypeFlags: Int = InputType.TYPE_CLASS_TEXT): EditText {
+                val tv = TextView(this@OpenVpnManageActivity).apply {
+                    text = label
+                    textSize = 12f
+                    setTextColor(getColor(R.color.settings_summary))
+                    setPadding(0, (8 * resources.displayMetrics.density).toInt(), 0, 0)
+                }
+                val et = EditText(this@OpenVpnManageActivity).apply {
+                    hint = hintText
+                    setSingleLine(true)
+                    inputType = inputTypeFlags
+                    setText(initial)
+                }
+                container.addView(tv)
+                container.addView(et)
+                return et
             }
-            val userInput = EditText(this@OpenVpnManageActivity).apply {
-                hint = getString(R.string.proxy_openvpn_username_hint)
-                setSingleLine(true)
-                setText(decrypted.username.orEmpty())
-            }
-            val passInput = EditText(this@OpenVpnManageActivity).apply {
-                hint = getString(R.string.proxy_openvpn_password_hint)
-                setSingleLine(true)
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                setText(decrypted.password.orEmpty())
-            }
-            val dnsInput = EditText(this@OpenVpnManageActivity).apply {
-                hint = getString(R.string.proxy_openvpn_dns_hint)
-                setSingleLine(true)
-                setText(decrypted.customDns.orEmpty())
-            }
-            container.addView(nameInput)
-            container.addView(userInput)
-            container.addView(passInput)
-            container.addView(dnsInput)
 
-            AlertDialog.Builder(this@OpenVpnManageActivity)
-                .setTitle(R.string.proxy_openvpn_auth_prompt_title)
+            val nameInput = addLabeledInput("配置名称", decrypted.name, "配置名称")
+            val serverInput = addLabeledInput(
+                getString(R.string.proxy_field_server),
+                decrypted.server,
+                "vpn.example.com",
+            )
+            val portInput = addLabeledInput(
+                getString(R.string.proxy_field_port),
+                decrypted.port.toString(),
+                "1194",
+                InputType.TYPE_CLASS_NUMBER,
+            )
+            val protoInput = addLabeledInput(
+                getString(R.string.proxy_field_proto),
+                decrypted.proto,
+                "udp / tcp",
+            )
+            val cipherInput = addLabeledInput(
+                getString(R.string.proxy_field_cipher),
+                decrypted.cipher,
+                "AES-256-GCM",
+            )
+            val authInput = addLabeledInput(
+                getString(R.string.proxy_field_auth),
+                decrypted.auth,
+                "SHA256",
+            )
+            val userInput = addLabeledInput(
+                "用户名",
+                decrypted.username.orEmpty(),
+                getString(R.string.proxy_openvpn_username_hint),
+            )
+            val passInput = addLabeledInput(
+                "密码",
+                decrypted.password.orEmpty(),
+                getString(R.string.proxy_openvpn_password_hint),
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            )
+            val dnsInput = addLabeledInput(
+                "自定义内网 DNS",
+                decrypted.customDns.orEmpty(),
+                getString(R.string.proxy_openvpn_dns_hint),
+            )
+
+            val dialog = AlertDialog.Builder(this@OpenVpnManageActivity)
+                .setTitle(R.string.proxy_openvpn_edit_profile)
                 .setView(ScrollView(this@OpenVpnManageActivity).apply { addView(container) })
-                .setPositiveButton(R.string.proxy_action_save) { _, _ ->
+                .setPositiveButton(R.string.proxy_action_save, null)
+                .setNegativeButton(android.R.string.cancel, null)
+                .create()
+
+            dialog.setOnShowListener {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val server = serverInput.text.toString().trim()
+                    val port = portInput.text.toString().trim().toIntOrNull()
+                    if (server.isEmpty()) {
+                        toast("服务器地址不能为空")
+                        return@setOnClickListener
+                    }
+                    if (port == null || port !in 1..65535) {
+                        toast("端口必须在 1-65535 之间")
+                        return@setOnClickListener
+                    }
+                    val proto = OvpnParser.normalizeProto(protoInput.text.toString().ifBlank { decrypted.proto })
+                    val cipher = OvpnParser.normalizeCipher(cipherInput.text.toString().ifBlank { decrypted.cipher })
+                    val auth = authInput.text.toString().trim().uppercase().ifBlank { decrypted.auth }
+
                     val updated = decrypted.copy(
                         name = nameInput.text.toString().trim().ifEmpty { decrypted.name },
+                        server = server,
+                        port = port,
+                        proto = proto,
+                        cipher = cipher,
+                        auth = auth,
                         username = userInput.text.toString().trim().ifEmpty { null },
                         password = passInput.text.toString().ifEmpty { null },
                         customDns = dnsInput.text.toString().trim().ifEmpty { null },
@@ -312,16 +372,18 @@ class OpenVpnManageActivity : BaseActivity() {
                         withContext(Dispatchers.IO) {
                             repository.saveOpenVpnProfile(updated)
                         }
+                        dialog.dismiss()
                         loadProfiles()
                         if (repository.preferences.current().selectedOpenVpnId == updated.id &&
                             VpnStatusStore.read(this@OpenVpnManageActivity).state == VpnConnectionState.CONNECTED
                         ) {
                             DualProxyVpnService.reload(this@OpenVpnManageActivity)
+                            toast(getString(R.string.proxy_reloaded_toast))
                         }
                     }
                 }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
+            }
+            dialog.show()
         }
     }
 
@@ -443,9 +505,7 @@ private class OpenVpnAdapter(
             activeDot.setBackgroundResource(
                 if (isActive) R.drawable.bg_ai_radio_active else R.drawable.bg_ai_radio_inactive
             )
-            cardRoot.setBackgroundResource(
-                if (isActive) R.drawable.bg_ai_profile_card_active else R.drawable.bg_ai_profile_card
-            )
+            cardRoot.setBackgroundResource(R.drawable.bg_settings_card)
             itemView.setOnClickListener { onClick(item) }
             itemView.setOnLongClickListener {
                 onLongClick(item)

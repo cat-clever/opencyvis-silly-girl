@@ -63,8 +63,8 @@ android {
         applicationId = "ai.sillygirl"
         minSdk = 30  // Android 11+ for SurfaceControl.screenshot()
         targetSdk = 36
-        versionCode = 228
-        versionName = "2.2.8"
+        versionCode = 229
+        versionName = "2.2.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         externalNativeBuild {
@@ -150,7 +150,7 @@ android {
 
     androidResources {
         // The Alpine rootfs is a tar archive read straight from assets.
-        noCompress += listOf("tar", "tar.gz", "tgz", "proot-aarch64")
+        noCompress += listOf("tar", "tar.gz", "tgz", "proot-aarch64", "metadb")
         // Keep dotfiles (default_mount/root/.ashrc); the default AAPT pattern
         // drops everything starting with a dot.
         ignoreAssetsPattern =

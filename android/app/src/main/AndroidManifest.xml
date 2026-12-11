@@ -317,28 +317,28 @@
             android:exported="false"
             android:label="@string/proxy_dashboard_title"
             android:launchMode="singleTop"
-            android:theme="@style/Theme.SillyGirl.NoActionBar"
+            android:theme="@style/Theme.SillyGirl.Settings"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".proxy.OpenVpnManageActivity"
             android:exported="false"
             android:label="@string/proxy_openvpn_manage_title"
-            android:theme="@style/Theme.SillyGirl.NoActionBar"
+            android:theme="@style/Theme.SillyGirl.Settings"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".proxy.ProxyManageActivity"
             android:exported="false"
             android:label="@string/proxy_nodes_manage_title"
-            android:theme="@style/Theme.SillyGirl.NoActionBar"
+            android:theme="@style/Theme.SillyGirl.Settings"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".proxy.SubscriptionManageActivity"
             android:exported="false"
             android:label="@string/proxy_sub_manage_title"
-            android:theme="@style/Theme.SillyGirl.NoActionBar"
+            android:theme="@style/Theme.SillyGirl.Settings"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
