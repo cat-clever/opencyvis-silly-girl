@@ -1610,7 +1610,7 @@
     <string name="pref_import_config_title">导入配置</string>
     <string name="pref_import_config_summary">从加密 ZIP 或旧版 JSON 备份文件一键还原全部配置</string>
     <string name="backup_export_dialog_title">设置加密密钥</string>
-    <string name="backup_export_dialog_message">将使用 AES-256-GCM 把你的全部配置（AI 方案、通用设置、IM、ACP、Web 远程与 FRP、MCP、人设与人设库、用户技能、记忆、例行任务、浏览器与沙盒设置）加密打包为 ZIP 文件。\n\n请输入自定义密钥或点击“随机生成密钥”，导入时需要此密钥解密：</string>
+    <string name="backup_export_dialog_message">将使用 AES-256-GCM 把你的全部配置（AI 方案、通用设置、IM、ACP、Web 远程与 FRP、MCP、双协议代理隧道/节点/订阅与分流规则、人设与人设库、用户技能、记忆、例行任务、浏览器与沙盒设置）加密打包为 ZIP 文件。\n\n请输入自定义密钥或点击“随机生成密钥”，导入时需要此密钥解密：</string>
     <string name="backup_key_input_hint">请输入加密密钥（至少 4 位）</string>
     <string name="backup_generate_random_key">随机生成密钥</string>
     <string name="backup_key_generated_copied">已生成随机密钥并复制到剪贴板</string>
@@ -1628,7 +1628,7 @@
     <string name="backup_import_invalid_title">备份文件无效</string>
     <string name="backup_import_invalid_message">无法解析所选的备份文件：\n%1$s</string>
     <string name="backup_import_confirm_title">确认导入配置？</string>
-    <string name="backup_import_confirm_message">导出时间：%1$s\n来源版本：v%2$s\n\n备份内容：\n• 设置项：%3$d 项\n• AI 配置方案：%4$d 个\n• ACP 服务器：%5$d 个\n• MCP 服务器：%6$d 个\n• Soul 人设文件：%7$d 个\n• 长期记忆：%8$d 条\n• 例行/定时任务：%9$d 条\n• 浏览器书签：%10$d 条\n• 用户技能：%11$d 个\n\n导入将覆盖当前已有配置，是否继续？</string>
+    <string name="backup_import_confirm_message">导出时间：%1$s\n来源版本：v%2$s\n\n备份内容：\n• 设置项：%3$d 项\n• AI 配置方案：%4$d 个\n• ACP 服务器：%5$d 个\n• MCP 服务器：%6$d 个\n• Soul 人设文件：%7$d 个\n• 长期记忆：%8$d 条\n• 例行/定时任务：%9$d 条\n• 浏览器书签：%10$d 条\n• 用户技能：%11$d 个\n• 双协议代理：内网隧道 %12$d 个 · 代理节点 %13$d 个 · 订阅 %14$d 个\n\n导入将覆盖当前已有配置，是否继续？</string>
     <string name="backup_import_confirm_action">确认导入</string>
     <string name="backup_import_success_title">导入完成</string>
     <string name="backup_import_success_message">全部配置已还原。如果备份中启用了 IM 远程控制、Web 远程桌面/FRP 或定时任务，建议重启应用以确保后台服务按新配置生效。</string>

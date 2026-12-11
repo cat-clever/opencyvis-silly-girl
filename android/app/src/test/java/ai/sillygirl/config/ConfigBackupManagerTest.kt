@@ -66,6 +66,10 @@ class ConfigBackupManagerTest {
         soulLibFile.parentFile?.mkdirs()
         soulLibFile.writeText("# Coder\nConcise engineer")
 
+        val proxyStateFile = File(context.filesDir, "mihomo/selection_state.json")
+        proxyStateFile.parentFile?.mkdirs()
+        proxyStateFile.writeText("""{"selectedOpenVpnId":"ovpn-1","routingMode":"parallel","bypassCn":true}""")
+
         // Populate a user skill (with nested script + binary asset) and a bundled skill
         val skillsRoot = File(context.filesDir, "sillygirl-global/skills")
         skillsRoot.deleteRecursively()
@@ -103,6 +107,7 @@ class ConfigBackupManagerTest {
         assertTrue(summary.hasSoul)
         assertEquals(1, summary.soulLibraryFilesCount)
         assertEquals(1, summary.skillsCount)
+        assertTrue(summary.hasProxyState)
         assertFalse(backupJson.contains(""""id": "${BundledSkills.BROWSER_USE_ID}""""))
 
         // Wipe local state to simulate a fresh device
@@ -113,6 +118,7 @@ class ConfigBackupManagerTest {
         bookmarksFile.delete()
         soulFile.delete()
         soulLibFile.delete()
+        proxyStateFile.delete()
         skillsRoot.deleteRecursively()
 
         // Import
@@ -146,6 +152,8 @@ class ConfigBackupManagerTest {
         assertTrue(bookmarksFile.readText().contains("91kfc.vip"))
         assertEquals("# Silly Girl\nFriendly assistant", soulFile.readText())
         assertEquals("# Coder\nConcise engineer", soulLibFile.readText())
+        assertTrue(proxyStateFile.exists())
+        assertTrue(proxyStateFile.readText().contains("ovpn-1"))
 
         // Verify restored user skill files (text, nested script, binary asset)
         assertEquals(userSkillMd, File(userSkillDir, "SKILL.md").readText())

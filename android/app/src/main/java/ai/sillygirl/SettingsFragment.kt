@@ -2421,6 +2421,9 @@ class SettingsFragment : PreferenceFragmentCompat() {
             summary.routinesCount,
             summary.bookmarksCount,
             summary.skillsCount,
+            summary.internalTunnelsCount,
+            summary.proxyNodesCount,
+            summary.proxySubscriptionsCount,
         )
 
         AlertDialog.Builder(ctx)

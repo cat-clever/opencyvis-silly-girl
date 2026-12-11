@@ -1654,7 +1654,7 @@
     <string name="pref_import_config_title">Import Config</string>
     <string name="pref_import_config_summary">Restore all settings from an encrypted ZIP or legacy JSON backup</string>
     <string name="backup_export_dialog_title">Set Encryption Key</string>
-    <string name="backup_export_dialog_message">All configurations (AI, IM, ACP, Web Remote/FRP, MCP, Soul, user skills, memories, routines, etc.) will be encrypted with AES-256-GCM into a ZIP archive. Enter a key or generate a random key and keep it safe — it is required to decrypt on import.</string>
+    <string name="backup_export_dialog_message">All configurations (AI, IM, ACP, Web Remote/FRP, MCP, Dual-Protocol Proxy tunnels/nodes/subscriptions, Soul, user skills, memories, routines, etc.) will be encrypted with AES-256-GCM into a ZIP archive. Enter a key or generate a random key and keep it safe — it is required to decrypt on import.</string>
     <string name="backup_key_input_hint">Enter encryption key (min 4 chars)</string>
     <string name="backup_generate_random_key">Random Key</string>
     <string name="backup_key_generated_copied">Random key generated and copied to clipboard</string>
@@ -1672,7 +1672,7 @@
     <string name="backup_import_invalid_title">Invalid Backup File</string>
     <string name="backup_import_invalid_message">Could not parse the selected backup file:\n%1$s</string>
     <string name="backup_import_confirm_title">Import Configuration?</string>
-    <string name="backup_import_confirm_message">Exported at: %1$s\nApp version: v%2$s\n\nContents:\n• Settings entries: %3$d\n• AI profiles: %4$d\n• ACP servers: %5$d\n• MCP servers: %6$d\n• Soul files: %7$d\n• Memories: %8$d\n• Routines: %9$d\n• Bookmarks: %10$d\n• User skills: %11$d\n\nImporting will overwrite your current settings. Continue?</string>
+    <string name="backup_import_confirm_message">Exported at: %1$s\nApp version: v%2$s\n\nContents:\n• Settings entries: %3$d\n• AI profiles: %4$d\n• ACP servers: %5$d\n• MCP servers: %6$d\n• Soul files: %7$d\n• Memories: %8$d\n• Routines: %9$d\n• Bookmarks: %10$d\n• User skills: %11$d\n• Dual-Protocol Proxy: %12$d tunnels · %13$d nodes · %14$d subscriptions\n\nImporting will overwrite your current settings. Continue?</string>
     <string name="backup_import_confirm_action">Import Now</string>
     <string name="backup_import_success_title">Import Complete</string>
     <string name="backup_import_success_message">All configurations have been restored. If IM, Web Remote/FRP, or scheduled routines were enabled in the backup, restarting the app is recommended to apply background services cleanly.</string>

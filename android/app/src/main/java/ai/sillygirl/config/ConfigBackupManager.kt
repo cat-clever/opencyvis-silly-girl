@@ -7,9 +7,18 @@ import ai.sillygirl.AppIconManager
 import ai.sillygirl.db.AppDatabase
 import ai.sillygirl.db.BundledSkills
 import ai.sillygirl.db.GlobalMemoryEntity
+import ai.sillygirl.db.OpenVpnProfileEntity
+import ai.sillygirl.db.ProxyProfileEntity
+import ai.sillygirl.db.ProxySubscriptionEntity
 import ai.sillygirl.db.RoutineEntity
 import ai.sillygirl.db.SkillEntity
 import ai.sillygirl.db.SkillRepository
+import ai.sillygirl.proxy.DualProxyVpnService
+import ai.sillygirl.proxy.OvpnParser
+import ai.sillygirl.proxy.ProxyRepository
+import ai.sillygirl.proxy.ProxySecretCrypto
+import ai.sillygirl.proxy.VpnConnectionState
+import ai.sillygirl.proxy.VpnStatusStore
 import ai.sillygirl.soul.SoulIcon
 import ai.sillygirl.soul.SoulStore
 import ai.sillygirl.update.AppUpdateManager
@@ -83,6 +92,7 @@ object ConfigBackupManager {
     private const val FILE_BROWSER_BOOKMARKS = "browser_bookmarks.json"
     private const val FILE_SOUL_MD = "sillygirl-global/memory/SOUL.md"
     private const val FILE_SOUL_ICON = "sillygirl-global/memory/${SoulIcon.SIDECAR_NAME}"
+    private const val FILE_PROXY_SELECTION_STATE = "mihomo/selection_state.json"
     private const val DIR_SOUL_LIBRARY = "sillygirl-global/memory/souls"
     private const val DIR_SKILLS = "sillygirl-global/skills"
     private const val MAX_SKILL_FILE_BYTES = 4 * 1024 * 1024
@@ -104,6 +114,10 @@ object ConfigBackupManager {
         val routinesCount: Int,
         val bookmarksCount: Int,
         val skillsCount: Int = 0,
+        val internalTunnelsCount: Int = 0,
+        val proxyNodesCount: Int = 0,
+        val proxySubscriptionsCount: Int = 0,
+        val hasProxyState: Boolean = false,
     )
 
     /**
@@ -146,6 +160,9 @@ object ConfigBackupManager {
         readTextFileIfPresent(File(appContext.filesDir, FILE_SOUL_ICON))?.let {
             filesObj.put("soul_icon", it)
         }
+        readTextFileIfPresent(File(appContext.filesDir, FILE_PROXY_SELECTION_STATE))?.let {
+            filesObj.put("proxy_selection_state", it)
+        }
         val soulsDir = File(appContext.filesDir, DIR_SOUL_LIBRARY)
         if (soulsDir.isDirectory) {
             val libObj = JSONObject()
@@ -183,6 +200,27 @@ object ConfigBackupManager {
                 root.put("routines", routinesArr)
 
                 dbSkillsById = db.skillDao().getAll().associateBy { it.id }
+
+                val openVpnProfiles = db.openVpnProfileDao().getAll()
+                val openVpnArr = JSONArray()
+                for (ovpn in openVpnProfiles) {
+                    openVpnArr.put(serializeOpenVpnProfile(ovpn))
+                }
+                root.put("openvpnProfiles", openVpnArr)
+
+                val proxyProfiles = db.proxyProfileDao().getAll()
+                val proxyProfilesArr = JSONArray()
+                for (p in proxyProfiles) {
+                    proxyProfilesArr.put(serializeProxyProfile(p))
+                }
+                root.put("proxyProfiles", proxyProfilesArr)
+
+                val proxySubscriptions = db.proxySubscriptionDao().getAll()
+                val proxySubsArr = JSONArray()
+                for (sub in proxySubscriptions) {
+                    proxySubsArr.put(serializeProxySubscription(sub))
+                }
+                root.put("proxySubscriptions", proxySubsArr)
             } catch (_: Exception) {
                 // Keep export resilient even if DB is unavailable in isolated unit tests.
             }
@@ -388,6 +426,23 @@ object ConfigBackupManager {
         val memoriesCount = root.optJSONArray("memories")?.length() ?: 0
         val routinesCount = root.optJSONArray("routines")?.length() ?: 0
         val skillsCount = root.optJSONArray("skills")?.length() ?: 0
+        val openVpnCount = root.optJSONArray("openvpnProfiles")?.length() ?: 0
+        var meshTunnelsCount = 0
+        var proxyNodesCount = 0
+        val proxyProfilesArr = root.optJSONArray("proxyProfiles")
+        if (proxyProfilesArr != null) {
+            for (i in 0 until proxyProfilesArr.length()) {
+                val type = proxyProfilesArr.optJSONObject(i)?.optString("type", "")?.lowercase().orEmpty()
+                if (type in ProxyRepository.MESH_TYPES) {
+                    meshTunnelsCount++
+                } else {
+                    proxyNodesCount++
+                }
+            }
+        }
+        val proxySubscriptionsCount = root.optJSONArray("proxySubscriptions")?.length() ?: 0
+        val hasProxyState = filesObj.has("proxy_selection_state") &&
+            filesObj.optString("proxy_selection_state", "").isNotBlank()
 
         BackupSummary(
             formatVersion = version,
@@ -404,6 +459,10 @@ object ConfigBackupManager {
             routinesCount = routinesCount,
             bookmarksCount = bookmarksCount,
             skillsCount = skillsCount,
+            internalTunnelsCount = openVpnCount + meshTunnelsCount,
+            proxyNodesCount = proxyNodesCount,
+            proxySubscriptionsCount = proxySubscriptionsCount,
+            hasProxyState = hasProxyState,
         )
     }
 
@@ -456,6 +515,12 @@ object ConfigBackupManager {
                     writeTextFile(
                         File(appContext.filesDir, FILE_SOUL_ICON),
                         filesObj.optString("soul_icon", ""),
+                    )
+                }
+                if (filesObj.has("proxy_selection_state")) {
+                    writeTextFile(
+                        File(appContext.filesDir, FILE_PROXY_SELECTION_STATE),
+                        filesObj.optString("proxy_selection_state", ""),
                     )
                 }
                 val libObj = filesObj.optJSONObject("soul_library")
@@ -512,6 +577,43 @@ object ConfigBackupManager {
                         }
                     }
                 }
+
+                val openVpnArr = root.optJSONArray("openvpnProfiles")
+                if (openVpnArr != null) {
+                    val dao = db.openVpnProfileDao()
+                    for (i in 0 until openVpnArr.length()) {
+                        val item = openVpnArr.optJSONObject(i) ?: continue
+                        val entity = deserializeOpenVpnProfile(item) ?: continue
+                        // Re-encrypt password with the target device's AndroidKeyStore key
+                        val secured = entity.copy(
+                            password = ProxySecretCrypto.encrypt(entity.password),
+                        )
+                        dao.upsert(secured)
+                    }
+                }
+
+                val proxyProfilesArr = root.optJSONArray("proxyProfiles")
+                if (proxyProfilesArr != null) {
+                    val dao = db.proxyProfileDao()
+                    val entities = mutableListOf<ProxyProfileEntity>()
+                    for (i in 0 until proxyProfilesArr.length()) {
+                        val item = proxyProfilesArr.optJSONObject(i) ?: continue
+                        deserializeProxyProfile(item)?.let { entities += it }
+                    }
+                    if (entities.isNotEmpty()) {
+                        dao.upsertAll(entities)
+                    }
+                }
+
+                val proxySubsArr = root.optJSONArray("proxySubscriptions")
+                if (proxySubsArr != null) {
+                    val dao = db.proxySubscriptionDao()
+                    for (i in 0 until proxySubsArr.length()) {
+                        val item = proxySubsArr.optJSONObject(i) ?: continue
+                        val entity = deserializeProxySubscription(item) ?: continue
+                        dao.upsert(entity)
+                    }
+                }
             }
 
             val skillsArr = root.optJSONArray("skills")
@@ -519,9 +621,20 @@ object ConfigBackupManager {
                 restoreUserSkills(appContext, skillsArr, db)
             }
 
-            // 4. Sync immediate runtime effects (theme, launcher icon)
+            // 4. Sync immediate runtime effects (theme, launcher icon, live dual-proxy hot reload)
             if (applyRuntimeEffects) {
                 runCatching { AppIconManager.sync(appContext) }
+                if (summary.hasProxyState ||
+                    summary.internalTunnelsCount > 0 ||
+                    summary.proxyNodesCount > 0 ||
+                    summary.proxySubscriptionsCount > 0
+                ) {
+                    runCatching {
+                        if (VpnStatusStore.read(appContext).state == VpnConnectionState.CONNECTED) {
+                            DualProxyVpnService.reload(appContext)
+                        }
+                    }
+                }
                 val themeMode = ConfigRepository(appContext).themeMode
                 withContext(Dispatchers.Main) {
                     applyThemeMode(themeMode)
@@ -650,6 +763,143 @@ object ConfigBackupManager {
         put("geoLocationName", r.geoLocationName ?: JSONObject.NULL)
         put("lastTriggeredAt", r.lastTriggeredAt ?: JSONObject.NULL)
         put("nextTriggerAt", r.nextTriggerAt ?: JSONObject.NULL)
+    }
+
+    private fun serializeOpenVpnProfile(p: OpenVpnProfileEntity): JSONObject = JSONObject().apply {
+        // Decrypt device-bound Keystore password so backups restore cleanly on new installs/devices
+        // (the backup ZIP itself is protected with AES-256-GCM).
+        val decryptedPassword = ProxySecretCrypto.decrypt(p.password)
+        val normalizedKey = p.clientKey?.let { OvpnParser.normalizeClientKeyPem(it, p.clientCert) }
+        put("id", p.id)
+        put("name", p.name)
+        put("server", p.server)
+        put("port", p.port)
+        put("proto", p.proto)
+        put("cipher", p.cipher)
+        put("dataCiphers", p.dataCiphers ?: JSONObject.NULL)
+        put("auth", p.auth)
+        put("compLzo", p.compLzo ?: JSONObject.NULL)
+        put("username", p.username ?: JSONObject.NULL)
+        put("password", decryptedPassword ?: JSONObject.NULL)
+        put("caCert", p.caCert)
+        put("clientCert", p.clientCert ?: JSONObject.NULL)
+        put("clientKey", normalizedKey ?: JSONObject.NULL)
+        put("tlsAuth", p.tlsAuth ?: JSONObject.NULL)
+        put("keyDirection", p.keyDirection ?: JSONObject.NULL)
+        put("tlsCrypt", p.tlsCrypt ?: JSONObject.NULL)
+        put("tlsCryptV2", p.tlsCryptV2 ?: JSONObject.NULL)
+        put("customDns", p.customDns ?: JSONObject.NULL)
+        put("rawOvpnBackup", p.rawOvpnBackup ?: JSONObject.NULL)
+        put("createdAt", p.createdAt)
+        put("updatedAt", p.updatedAt)
+    }
+
+    private fun deserializeOpenVpnProfile(obj: JSONObject): OpenVpnProfileEntity? {
+        val id = obj.optString("id", "").trim()
+        val server = obj.optString("server", "").trim()
+        val caCert = obj.optString("caCert", "").trim()
+        if (id.isEmpty() || server.isEmpty() || caCert.isEmpty()) return null
+        val now = System.currentTimeMillis()
+        val clientCert = obj.optNullableString("clientCert")
+        val clientKey = obj.optNullableString("clientKey")
+            ?.let { OvpnParser.normalizeClientKeyPem(it, clientCert) }
+        return OpenVpnProfileEntity(
+            id = id,
+            name = obj.optString("name", "").trim().ifBlank { server },
+            server = server,
+            port = obj.optInt("port", 1194).coerceIn(1, 65535),
+            proto = obj.optString("proto", "udp").ifBlank { "udp" },
+            cipher = obj.optString("cipher", "AES-256-GCM").ifBlank { "AES-256-GCM" },
+            dataCiphers = obj.optNullableString("dataCiphers"),
+            auth = obj.optString("auth", "SHA1").ifBlank { "SHA1" },
+            compLzo = obj.optNullableString("compLzo"),
+            username = obj.optNullableString("username"),
+            password = obj.optNullableString("password"),
+            caCert = caCert,
+            clientCert = clientCert,
+            clientKey = clientKey,
+            tlsAuth = obj.optNullableString("tlsAuth"),
+            keyDirection = obj.optNullableString("keyDirection"),
+            tlsCrypt = obj.optNullableString("tlsCrypt"),
+            tlsCryptV2 = obj.optNullableString("tlsCryptV2"),
+            customDns = obj.optNullableString("customDns"),
+            rawOvpnBackup = obj.optNullableString("rawOvpnBackup"),
+            createdAt = obj.optLong("createdAt", now),
+            updatedAt = obj.optLong("updatedAt", now),
+        )
+    }
+
+    private fun serializeProxyProfile(p: ProxyProfileEntity): JSONObject = JSONObject().apply {
+        put("id", p.id)
+        put("name", p.name)
+        put("type", p.type)
+        put("server", p.server)
+        put("port", p.port)
+        put("yamlSnippet", p.yamlSnippet)
+        put("rawShareUri", p.rawShareUri ?: JSONObject.NULL)
+        put("createdAt", p.createdAt)
+        put("updatedAt", p.updatedAt)
+    }
+
+    private fun deserializeProxyProfile(obj: JSONObject): ProxyProfileEntity? {
+        val id = obj.optString("id", "").trim()
+        val name = obj.optString("name", "").trim()
+        val type = obj.optString("type", "").trim()
+        val yamlSnippet = obj.optString("yamlSnippet", "")
+        if (id.isEmpty() || type.isEmpty() || yamlSnippet.isBlank()) return null
+        val now = System.currentTimeMillis()
+        return ProxyProfileEntity(
+            id = id,
+            name = name.ifBlank { type.uppercase() },
+            type = type,
+            server = obj.optString("server", ""),
+            port = obj.optInt("port", 0),
+            yamlSnippet = yamlSnippet,
+            rawShareUri = obj.optNullableString("rawShareUri"),
+            createdAt = obj.optLong("createdAt", now),
+            updatedAt = obj.optLong("updatedAt", now),
+        )
+    }
+
+    private fun serializeProxySubscription(s: ProxySubscriptionEntity): JSONObject = JSONObject().apply {
+        put("id", s.id)
+        put("name", s.name)
+        put("url", s.url ?: JSONObject.NULL)
+        put("rawYaml", s.rawYaml)
+        put("nodeCount", s.nodeCount)
+        put("groupCount", s.groupCount)
+        put("ruleCount", s.ruleCount)
+        put("primaryGroupName", s.primaryGroupName ?: JSONObject.NULL)
+        put("uploadBytes", s.uploadBytes ?: JSONObject.NULL)
+        put("downloadBytes", s.downloadBytes ?: JSONObject.NULL)
+        put("totalBytes", s.totalBytes ?: JSONObject.NULL)
+        put("expireTimestamp", s.expireTimestamp ?: JSONObject.NULL)
+        put("lastUpdatedAt", s.lastUpdatedAt)
+        put("createdAt", s.createdAt)
+    }
+
+    private fun deserializeProxySubscription(obj: JSONObject): ProxySubscriptionEntity? {
+        val id = obj.optString("id", "").trim()
+        val name = obj.optString("name", "").trim()
+        val rawYaml = obj.optString("rawYaml", "")
+        if (id.isEmpty() || rawYaml.isBlank()) return null
+        val now = System.currentTimeMillis()
+        return ProxySubscriptionEntity(
+            id = id,
+            name = name.ifBlank { "Subscription" },
+            url = obj.optNullableString("url"),
+            rawYaml = rawYaml,
+            nodeCount = obj.optInt("nodeCount", 0),
+            groupCount = obj.optInt("groupCount", 0),
+            ruleCount = obj.optInt("ruleCount", 0),
+            primaryGroupName = obj.optNullableString("primaryGroupName"),
+            uploadBytes = obj.optNullableLong("uploadBytes"),
+            downloadBytes = obj.optNullableLong("downloadBytes"),
+            totalBytes = obj.optNullableLong("totalBytes"),
+            expireTimestamp = obj.optNullableLong("expireTimestamp"),
+            lastUpdatedAt = obj.optLong("lastUpdatedAt", now),
+            createdAt = obj.optLong("createdAt", now),
+        )
     }
 
     private fun deserializeRoutine(obj: JSONObject): RoutineEntity? {
