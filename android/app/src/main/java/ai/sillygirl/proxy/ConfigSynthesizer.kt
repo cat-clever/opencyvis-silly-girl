@@ -22,9 +22,10 @@ object ConfigSynthesizer {
         proxy: ProxyProfileEntity?,
         state: ActiveSelectionState,
         subscription: ProxySubscriptionEntity? = null,
+        meshTunnel: ProxyProfileEntity? = null,
     ): Result<String> {
-        if (openVpn == null && proxy == null && subscription == null) {
-            return Result.failure(IllegalStateException("请至少选择一个 OpenVPN、代理节点或订阅配置"))
+        if (openVpn == null && meshTunnel == null && proxy == null && subscription == null) {
+            return Result.failure(IllegalStateException("请至少选择一个内网隧道（OpenVPN/EasyTier/Tailscale/ZeroTier）、代理节点或订阅配置"))
         }
 
         if (openVpn != null) {
@@ -35,14 +36,15 @@ object ConfigSynthesizer {
         }
 
         if (subscription != null) {
-            return Result.success(synthesizeWithSubscription(openVpn, subscription, state))
+            return Result.success(synthesizeWithSubscription(openVpn, meshTunnel, subscription, state))
         }
 
-        return Result.success(synthesizeSimple(openVpn, proxy, state))
+        return Result.success(synthesizeSimple(openVpn, meshTunnel, proxy, state))
     }
 
     private fun synthesizeSimple(
         openVpn: OpenVpnProfileEntity?,
+        meshTunnel: ProxyProfileEntity?,
         proxy: ProxyProfileEntity?,
         state: ActiveSelectionState,
     ): String {
@@ -58,7 +60,8 @@ object ConfigSynthesizer {
         sb.appendLine()
         sb.appendLine("proxies:")
 
-        val bothActive = openVpn != null && proxy != null
+        val hasInternal = openVpn != null || meshTunnel != null
+        val bothActive = hasInternal && proxy != null
         val proxyDialer = if (bothActive && state.routingMode == RoutingMode.CHAIN_PROXY_OVER_OVPN) {
             ALIAS_OPENVPN
         } else {
@@ -90,24 +93,33 @@ object ConfigSynthesizer {
                 )
             )
             sb.appendLine()
+        } else if (meshTunnel != null) {
+            sb.appendLine(
+                ProxyExporter.formatProxySnippetAsListItem(
+                    yamlSnippet = meshTunnel.yamlSnippet,
+                    nodeNameOverride = ALIAS_OPENVPN,
+                    dialerProxy = openVpnDialer,
+                )
+            )
+            sb.appendLine()
         }
 
         sb.appendLine("rules:")
         when {
-            openVpn != null && proxy != null -> {
-                appendInternalOpenVpnRules(sb, state)
+            hasInternal && proxy != null -> {
+                appendInternalOpenVpnRules(sb, state, meshTunnel)
                 appendCustomRules(sb, state)
                 if (state.bypassCn) {
                     sb.appendLine("  - GEOIP,CN,DIRECT,no-resolve")
                 }
                 sb.appendLine("  - MATCH,$ALIAS_PROXY")
             }
-            openVpn != null -> {
+            hasInternal -> {
                 if (state.openVpnGlobalWhenSolo) {
                     appendCustomRules(sb, state)
                     sb.appendLine("  - MATCH,$ALIAS_OPENVPN")
                 } else {
-                    appendInternalOpenVpnRules(sb, state)
+                    appendInternalOpenVpnRules(sb, state, meshTunnel)
                     appendCustomRules(sb, state)
                     sb.appendLine("  - MATCH,DIRECT")
                 }
@@ -127,10 +139,11 @@ object ConfigSynthesizer {
     /**
      * Merges a full Clash/mihomo subscription YAML (`proxies`, `proxy-groups`,
      * `proxy-providers`, `rule-providers`, `rules`, `dns`, etc.) with Android
-     * VpnService TUN settings, custom rules, and optional OpenVPN dual-tunnel.
+     * VpnService TUN settings, custom rules, and optional OpenVPN/Mesh dual-tunnel.
      */
     private fun synthesizeWithSubscription(
         openVpn: OpenVpnProfileEntity?,
+        meshTunnel: ProxyProfileEntity?,
         subscription: ProxySubscriptionEntity,
         state: ActiveSelectionState,
     ): String {
@@ -160,12 +173,13 @@ object ConfigSynthesizer {
         var emittedProxies = false
         var emittedRules = false
 
-        val openVpnDialer = if (openVpn != null && state.routingMode == RoutingMode.CHAIN_OVPN_OVER_PROXY) {
+        val hasInternal = openVpn != null || meshTunnel != null
+        val openVpnDialer = if (hasInternal && state.routingMode == RoutingMode.CHAIN_OVPN_OVER_PROXY) {
             subscription.primaryGroupName
         } else {
             null
         }
-        val chainProxiesOverOvpn = openVpn != null && state.routingMode == RoutingMode.CHAIN_PROXY_OVER_OVPN
+        val chainProxiesOverOvpn = hasInternal && state.routingMode == RoutingMode.CHAIN_PROXY_OVER_OVPN
 
         for ((key, rawBlock) in sections) {
             when (key) {
@@ -193,14 +207,22 @@ object ConfigSynthesizer {
                                 dialerProxy = openVpnDialer,
                             )
                         )
+                    } else if (meshTunnel != null) {
+                        sb.appendLine(
+                            ProxyExporter.formatProxySnippetAsListItem(
+                                yamlSnippet = meshTunnel.yamlSnippet,
+                                nodeNameOverride = ALIAS_OPENVPN,
+                                dialerProxy = openVpnDialer,
+                            )
+                        )
                     }
                     sb.appendLine()
                 }
                 "rules" -> {
                     emittedRules = true
                     sb.appendLine("rules:")
-                    if (openVpn != null) {
-                        appendInternalOpenVpnRules(sb, state)
+                    if (hasInternal) {
+                        appendInternalOpenVpnRules(sb, state, meshTunnel)
                     }
                     appendCustomRules(sb, state)
                     // Append original subscription rules verbatim (skip the leading "rules:" line)
@@ -219,23 +241,33 @@ object ConfigSynthesizer {
         }
 
         // If subscription only used proxy-providers without a top-level proxies: key
-        if (!emittedProxies && openVpn != null) {
+        if (!emittedProxies && hasInternal) {
             sb.appendLine("proxies:")
-            sb.appendLine(
-                OvpnExporter.exportToMihomoProxyEntry(
-                    profile = openVpn,
-                    nodeNameOverride = ALIAS_OPENVPN,
-                    dialerProxy = openVpnDialer,
+            if (openVpn != null) {
+                sb.appendLine(
+                    OvpnExporter.exportToMihomoProxyEntry(
+                        profile = openVpn,
+                        nodeNameOverride = ALIAS_OPENVPN,
+                        dialerProxy = openVpnDialer,
+                    )
                 )
-            )
+            } else if (meshTunnel != null) {
+                sb.appendLine(
+                    ProxyExporter.formatProxySnippetAsListItem(
+                        yamlSnippet = meshTunnel.yamlSnippet,
+                        nodeNameOverride = ALIAS_OPENVPN,
+                        dialerProxy = openVpnDialer,
+                    )
+                )
+            }
             sb.appendLine()
         }
 
         // If subscription had no rules: section at all, provide sensible defaults
         if (!emittedRules) {
             sb.appendLine("rules:")
-            if (openVpn != null) {
-                appendInternalOpenVpnRules(sb, state)
+            if (hasInternal) {
+                appendInternalOpenVpnRules(sb, state, meshTunnel)
             }
             appendCustomRules(sb, state)
             if (state.bypassCn) {
@@ -435,12 +467,17 @@ object ConfigSynthesizer {
         }
     }
 
-    private fun appendInternalOpenVpnRules(sb: StringBuilder, state: ActiveSelectionState) {
-        for (cidr in state.internalCidrs) {
-            val clean = cidr.trim()
-            if (clean.isNotEmpty()) {
-                sb.appendLine("  - IP-CIDR,$clean,$ALIAS_OPENVPN,no-resolve")
-            }
+    private fun appendInternalOpenVpnRules(
+        sb: StringBuilder,
+        state: ActiveSelectionState,
+        meshTunnel: ProxyProfileEntity? = null,
+    ) {
+        val cidrs = state.internalCidrs.map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+        if (meshTunnel?.type.equals("tailscale", ignoreCase = true) && "100.64.0.0/10" !in cidrs) {
+            cidrs.add(0, "100.64.0.0/10")
+        }
+        for (cidr in cidrs) {
+            sb.appendLine("  - IP-CIDR,$cidr,$ALIAS_OPENVPN,no-resolve")
         }
         for (domain in state.internalDomains) {
             val clean = domain.trim().removePrefix(".")

@@ -10,6 +10,8 @@ import java.io.File
 
 data class ActiveSelectionState(
     val selectedOpenVpnId: String? = null,
+    /** Selected mesh/internal tunnel stored in ProxyProfileEntity (easytier / tailscale / zerotier; mutually exclusive with selectedOpenVpnId). */
+    val selectedMeshProfileId: String? = null,
     val selectedProxyId: String? = null,
     /** Selected full Clash/mihomo subscription profile (mutually exclusive with selectedProxyId). */
     val selectedSubscriptionId: String? = null,
@@ -26,6 +28,9 @@ data class ActiveSelectionState(
     val bypassCn: Boolean = true,
     val openVpnGlobalWhenSolo: Boolean = false,
 ) {
+    val hasAnyInternalTrack: Boolean
+        get() = !selectedOpenVpnId.isNullOrBlank() || !selectedMeshProfileId.isNullOrBlank()
+
     val hasAnyProxyTrack: Boolean
         get() = !selectedProxyId.isNullOrBlank() || !selectedSubscriptionId.isNullOrBlank()
 
@@ -68,8 +73,26 @@ class ProxyPreferences(context: Context) {
         return next
     }
 
-    fun setSelectedOpenVpnId(id: String?) =
-        update { it.copy(selectedOpenVpnId = id?.takeIf { s -> s.isNotBlank() }) }
+    fun setSelectedOpenVpnId(id: String?) = update {
+        val clean = id?.takeIf { s -> s.isNotBlank() }
+        it.copy(
+            selectedOpenVpnId = clean,
+            selectedMeshProfileId = if (clean != null) null else it.selectedMeshProfileId,
+        )
+    }
+
+    /** Selecting a mesh tunnel (EasyTier / Tailscale / ZeroTier) clears any active OpenVPN profile. */
+    fun setSelectedMeshProfileId(id: String?) = update {
+        val clean = id?.takeIf { s -> s.isNotBlank() }
+        it.copy(
+            selectedMeshProfileId = clean,
+            selectedOpenVpnId = if (clean != null) null else it.selectedOpenVpnId,
+        )
+    }
+
+    fun clearInternalTrack() = update {
+        it.copy(selectedOpenVpnId = null, selectedMeshProfileId = null)
+    }
 
     /** Selecting a single proxy node clears any active subscription profile. */
     fun setSelectedProxyId(id: String?) = update {
@@ -164,6 +187,7 @@ class ProxyPreferences(context: Context) {
             }
             ActiveSelectionState(
                 selectedOpenVpnId = json.optString("selectedOpenVpnId", "").ifBlank { null },
+                selectedMeshProfileId = json.optString("selectedMeshProfileId", "").ifBlank { null },
                 selectedProxyId = json.optString("selectedProxyId", "").ifBlank { null },
                 selectedSubscriptionId = json.optString("selectedSubscriptionId", "").ifBlank { null },
                 routingMode = RoutingMode.fromStorage(json.optString("routingMode", "")),
@@ -186,6 +210,7 @@ class ProxyPreferences(context: Context) {
     private fun writeToDisk(value: ActiveSelectionState) {
         val json = JSONObject().apply {
             put("selectedOpenVpnId", value.selectedOpenVpnId ?: "")
+            put("selectedMeshProfileId", value.selectedMeshProfileId ?: "")
             put("selectedProxyId", value.selectedProxyId ?: "")
             put("selectedSubscriptionId", value.selectedSubscriptionId ?: "")
             put("routingMode", value.routingMode.storageValue)

@@ -247,10 +247,11 @@ class DualProxyVpnService : VpnService() {
         val repo = ProxyRepository(this)
         val selection = repo.preferences.current()
         val openVpn = repo.getSelectedOpenVpnDecrypted()
+        val meshTunnel = repo.getSelectedMeshTunnel()
         val proxy = repo.getSelectedProxy()
         val subscription = repo.getSelectedSubscription()
 
-        currentOpenVpnName = openVpn?.name
+        currentOpenVpnName = openVpn?.name ?: meshTunnel?.let { "[${it.type.uppercase()}] ${it.name}" }
         currentProxyName = subscription?.name ?: proxy?.name
 
         VpnStatusStore.write(
@@ -262,7 +263,7 @@ class DualProxyVpnService : VpnService() {
             )
         )
 
-        val yamlResult = ConfigSynthesizer.synthesize(openVpn, proxy, selection, subscription)
+        val yamlResult = ConfigSynthesizer.synthesize(openVpn, proxy, selection, subscription, meshTunnel)
         val yaml = yamlResult.getOrElse { err ->
             failAndStop(err.message ?: getString(R.string.proxy_error_no_profile))
             return
@@ -347,10 +348,11 @@ class DualProxyVpnService : VpnService() {
         val repo = ProxyRepository(this)
         val selection = repo.preferences.current()
         val openVpn = repo.getSelectedOpenVpnDecrypted()
+        val meshTunnel = repo.getSelectedMeshTunnel()
         val proxy = repo.getSelectedProxy()
         val subscription = repo.getSelectedSubscription()
 
-        val yamlResult = ConfigSynthesizer.synthesize(openVpn, proxy, selection, subscription)
+        val yamlResult = ConfigSynthesizer.synthesize(openVpn, proxy, selection, subscription, meshTunnel)
         val yaml = yamlResult.getOrElse { err ->
             Log.w(TAG, "Reload skipped due to invalid config: ${err.message}")
             VpnStatusStore.write(
@@ -378,7 +380,7 @@ class DualProxyVpnService : VpnService() {
         applySavedGroupSelections(selection.groupSelections)
         ProxyLogStore.append(this, "INFO", "Hot-reloaded mihomo config")
 
-        currentOpenVpnName = openVpn?.name
+        currentOpenVpnName = openVpn?.name ?: meshTunnel?.let { "[${it.type.uppercase()}] ${it.name}" }
         currentProxyName = subscription?.name ?: proxy?.name
         val subtitle = buildActiveSummary(currentOpenVpnName, currentProxyName)
         promoteForeground(subtitle)

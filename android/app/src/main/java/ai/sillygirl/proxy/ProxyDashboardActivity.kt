@@ -410,7 +410,7 @@ class ProxyDashboardActivity : BaseActivity() {
         } else if (sel.selectedProxyId != null) {
             DualProxyVpnService.testProxyDelay(this, ConfigSynthesizer.ALIAS_PROXY, url)
         }
-        if (sel.selectedOpenVpnId != null) {
+        if (sel.hasAnyInternalTrack) {
             DualProxyVpnService.testProxyDelay(this, ConfigSynthesizer.ALIAS_OPENVPN, url)
         }
     }
@@ -457,12 +457,20 @@ class ProxyDashboardActivity : BaseActivity() {
         val sel = repository.preferences.current()
 
         val activeOvpn = openVpnProfiles.firstOrNull { it.id == sel.selectedOpenVpnId }
-        if (activeOvpn != null) {
-            selectedOpenVpnText.text = activeOvpn.name
-            selectedOpenVpnSub.text = "${activeOvpn.server}:${activeOvpn.port} · ${activeOvpn.proto.uppercase()} · ${activeOvpn.cipher}"
-        } else {
-            selectedOpenVpnText.text = getString(R.string.proxy_track_disabled)
-            selectedOpenVpnSub.text = getString(R.string.proxy_track_tap_to_switch)
+        val activeMesh = proxyProfiles.firstOrNull { it.id == sel.selectedMeshProfileId }
+        when {
+            activeOvpn != null -> {
+                selectedOpenVpnText.text = activeOvpn.name
+                selectedOpenVpnSub.text = "${activeOvpn.server}:${activeOvpn.port} · ${activeOvpn.proto.uppercase()} · ${activeOvpn.cipher}"
+            }
+            activeMesh != null -> {
+                selectedOpenVpnText.text = "[${activeMesh.type.uppercase()}] ${activeMesh.name}"
+                selectedOpenVpnSub.text = activeMesh.server.ifBlank { activeMesh.type.uppercase() }
+            }
+            else -> {
+                selectedOpenVpnText.text = getString(R.string.proxy_track_disabled)
+                selectedOpenVpnSub.text = "支持 OpenVPN / EasyTier / Tailscale / ZeroTier"
+            }
         }
 
         val activeSub = subscriptions.firstOrNull { it.id == sel.selectedSubscriptionId }
@@ -516,9 +524,10 @@ class ProxyDashboardActivity : BaseActivity() {
             val validationError = withContext(Dispatchers.IO) {
                 val sel = repository.preferences.current()
                 val ovpn = repository.getSelectedOpenVpnDecrypted()
+                val mesh = repository.getSelectedMeshTunnel()
                 val proxy = repository.getSelectedProxy()
                 val sub = repository.getSelectedSubscription()
-                ConfigSynthesizer.synthesize(ovpn, proxy, sel, sub).exceptionOrNull()?.message
+                ConfigSynthesizer.synthesize(ovpn, proxy, sel, sub, mesh).exceptionOrNull()?.message
             }
             if (validationError != null) {
                 toast(validationError)
@@ -536,24 +545,52 @@ class ProxyDashboardActivity : BaseActivity() {
 
     private fun showOpenVpnQuickPicker() {
         val items = mutableListOf(getString(R.string.proxy_select_disable))
+        val actions = mutableListOf<() -> Unit>({ repository.preferences.clearInternalTrack() })
+        val sel = repository.preferences.current()
+        var checkedIdx = 0
+
         openVpnProfiles.forEach { p ->
-            items += "${p.name} (${p.server}:${p.port})"
+            val idx = items.size
+            items += "[OpenVPN] ${p.name} (${p.server}:${p.port})"
+            actions += { repository.preferences.setSelectedOpenVpnId(p.id) }
+            if (sel.selectedOpenVpnId == p.id) checkedIdx = idx
         }
-        val currentId = repository.preferences.current().selectedOpenVpnId
-        val checkedIdx = if (currentId == null) 0
-        else (openVpnProfiles.indexOfFirst { it.id == currentId } + 1).coerceAtLeast(0)
+        val meshProfiles = proxyProfiles.filter { it.type.lowercase() in ProxyRepository.MESH_TYPES }
+        meshProfiles.forEach { m ->
+            val idx = items.size
+            items += "[${m.type.uppercase()}] ${m.name}"
+            actions += { repository.preferences.setSelectedMeshProfileId(m.id) }
+            if (sel.selectedMeshProfileId == m.id) checkedIdx = idx
+        }
 
         AlertDialog.Builder(this)
-            .setTitle(R.string.proxy_track_openvpn_title)
+            .setTitle("内网隧道（OpenVPN / EasyTier / Tailscale / ZeroTier）")
             .setSingleChoiceItems(items.toTypedArray(), checkedIdx) { dialog, which ->
-                val newId = if (which == 0) null else openVpnProfiles[which - 1].id
-                repository.preferences.setSelectedOpenVpnId(newId)
+                actions[which]()
                 bindSelectionAndRouting()
                 triggerHotReloadIfConnected()
                 dialog.dismiss()
             }
-            .setNeutralButton(R.string.proxy_action_manage) { _, _ ->
+            .setNeutralButton("新建组网") { _, _ ->
+                showCreateMeshQuickMenu()
+            }
+            .setPositiveButton(R.string.proxy_action_manage) { _, _ ->
                 startActivity(Intent(this, OpenVpnManageActivity::class.java))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showCreateMeshQuickMenu() {
+        val types = arrayOf("EasyTier", "Tailscale", "ZeroTier")
+        AlertDialog.Builder(this)
+            .setTitle("选择要新建的组网协议")
+            .setItems(types) { _, which ->
+                val type = types[which].lowercase()
+                startActivity(
+                    Intent(this, ProxyManageActivity::class.java)
+                        .putExtra(ProxyManageActivity.EXTRA_CREATE_MESH_TYPE, type)
+                )
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -853,9 +890,10 @@ class ProxyDashboardActivity : BaseActivity() {
             val result = withContext(Dispatchers.IO) {
                 val sel = repository.preferences.current()
                 val ovpn = repository.getSelectedOpenVpnDecrypted()
+                val mesh = repository.getSelectedMeshTunnel()
                 val proxy = repository.getSelectedProxy()
                 val sub = repository.getSelectedSubscription()
-                ConfigSynthesizer.synthesize(ovpn, proxy, sel, sub)
+                ConfigSynthesizer.synthesize(ovpn, proxy, sel, sub, mesh)
             }
             result.onFailure { err ->
                 toast(err.message ?: getString(R.string.proxy_error_no_profile))
@@ -885,7 +923,7 @@ class ProxyDashboardActivity : BaseActivity() {
     private fun triggerHotReloadIfConnected() {
         if (currentStatus.state != VpnConnectionState.CONNECTED) return
         val sel = repository.preferences.current()
-        if (sel.selectedOpenVpnId == null && !sel.hasAnyProxyTrack) {
+        if (!sel.hasAnyInternalTrack && !sel.hasAnyProxyTrack) {
             DualProxyVpnService.stop(this)
             return
         }

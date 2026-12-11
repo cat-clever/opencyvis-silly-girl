@@ -67,7 +67,7 @@ class App : Application() {
         if (!isCoreVpnProcess()) {
             runCatching {
                 val proxyPrefs = ai.sillygirl.proxy.ProxyPreferences(this).current()
-                val hasProfile = proxyPrefs.selectedOpenVpnId != null || proxyPrefs.hasAnyProxyTrack
+                val hasProfile = proxyPrefs.hasAnyInternalTrack || proxyPrefs.hasAnyProxyTrack
                 if (proxyPrefs.autoReconnect && hasProfile && android.net.VpnService.prepare(this) == null) {
                     val status = ai.sillygirl.proxy.VpnStatusStore.read(this)
                     if (status.state != ai.sillygirl.proxy.VpnConnectionState.CONNECTED &&

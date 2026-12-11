@@ -13,6 +13,10 @@ import kotlinx.coroutines.flow.Flow
  */
 class ProxyRepository(context: Context) {
 
+    companion object {
+        val MESH_TYPES = setOf("easytier", "tailscale", "zerotier")
+    }
+
     private val db = AppDatabase.getInstance(context.applicationContext)
     private val openVpnDao = db.openVpnProfileDao()
     private val proxyDao = db.proxyProfileDao()
@@ -67,8 +71,12 @@ class ProxyRepository(context: Context) {
 
     suspend fun deleteProxyProfile(id: String) {
         proxyDao.deleteById(id)
-        if (preferences.current().selectedProxyId == id) {
+        val cur = preferences.current()
+        if (cur.selectedProxyId == id) {
             preferences.setSelectedProxyId(null)
+        }
+        if (cur.selectedMeshProfileId == id) {
+            preferences.setSelectedMeshProfileId(null)
         }
     }
 
@@ -96,6 +104,11 @@ class ProxyRepository(context: Context) {
     suspend fun getSelectedOpenVpnDecrypted(): OpenVpnProfileEntity? {
         val id = preferences.current().selectedOpenVpnId ?: return null
         return getOpenVpnProfileDecrypted(id)
+    }
+
+    suspend fun getSelectedMeshTunnel(): ProxyProfileEntity? {
+        val id = preferences.current().selectedMeshProfileId ?: return null
+        return getProxyProfile(id)
     }
 
     suspend fun getSelectedProxy(): ProxyProfileEntity? {
