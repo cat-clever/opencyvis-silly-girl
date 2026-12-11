@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.RecyclerView
 import ai.sillygirl.BaseActivity
 import ai.sillygirl.R
 import ai.sillygirl.db.OpenVpnProfileEntity
+import ai.sillygirl.db.ProxyProfileEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,8 +32,12 @@ import kotlinx.coroutines.withContext
  */
 class OpenVpnManageActivity : BaseActivity() {
 
+    companion object {
+        const val EXTRA_CREATE_MESH_TYPE = "create_mesh_type"
+    }
+
     private lateinit var repository: ProxyRepository
-    private lateinit var adapter: OpenVpnAdapter
+    private lateinit var adapter: TunnelAdapter
     private lateinit var emptyView: TextView
 
     // Pending import state for external cert/key inlining
@@ -101,14 +106,14 @@ class OpenVpnManageActivity : BaseActivity() {
         setContentView(R.layout.activity_proxy_pool)
 
         repository = ProxyRepository(this)
-        findViewById<TextView>(R.id.text_title).setText(R.string.proxy_openvpn_manage_title)
+        findViewById<TextView>(R.id.text_title).text = "内网隧道管理"
         emptyView = findViewById<TextView>(R.id.text_empty).apply {
-            setText(R.string.proxy_openvpn_empty)
+            text = "暂无内网隧道配置\n点击右上角 + 添加 OpenVPN、EasyTier、Tailscale 或 ZeroTier"
         }
 
-        adapter = OpenVpnAdapter(
-            onClick = { showProfileActions(it) },
-            onLongClick = { showProfileActions(it) },
+        adapter = TunnelAdapter(
+            onClick = { handleTunnelItemClick(it) },
+            onLongClick = { handleTunnelItemClick(it) },
         )
         findViewById<RecyclerView>(R.id.recycler_profiles).apply {
             layoutManager = LinearLayoutManager(this@OpenVpnManageActivity)
@@ -117,6 +122,12 @@ class OpenVpnManageActivity : BaseActivity() {
 
         findViewById<View>(R.id.btn_back).setOnClickListener { finish() }
         findViewById<View>(R.id.btn_add).setOnClickListener { showImportMenu() }
+
+        when (intent?.getStringExtra(EXTRA_CREATE_MESH_TYPE)?.lowercase()) {
+            "easytier" -> showMeshEditor("easytier", null)
+            "tailscale" -> showMeshEditor("tailscale", null)
+            "zerotier" -> showMeshEditor("zerotier", null)
+        }
     }
 
     override fun onResume() {
@@ -126,28 +137,338 @@ class OpenVpnManageActivity : BaseActivity() {
 
     private fun loadProfiles() {
         lifecycleScope.launch {
-            val list = withContext(Dispatchers.IO) { repository.getAllOpenVpnProfiles() }
-            val activeId = repository.preferences.current().selectedOpenVpnId
-            adapter.submit(list, activeId)
-            emptyView.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+            val (ovpns, meshes) = withContext(Dispatchers.IO) {
+                val o = repository.getAllOpenVpnProfiles()
+                val m = repository.getAllProxyProfiles()
+                    .filter { it.type.lowercase() in ProxyRepository.MESH_TYPES }
+                o to m
+            }
+            val sel = repository.preferences.current()
+            val combined = buildList<TunnelItem> {
+                ovpns.forEach { add(TunnelItem.OpenVpn(it)) }
+                meshes.filter { it.type.equals("easytier", true) }.forEach { add(TunnelItem.Mesh(it)) }
+                meshes.filter { it.type.equals("tailscale", true) }.forEach { add(TunnelItem.Mesh(it)) }
+                meshes.filter { it.type.equals("zerotier", true) }.forEach { add(TunnelItem.Mesh(it)) }
+            }
+            adapter.submit(combined, sel.selectedOpenVpnId, sel.selectedMeshProfileId)
+            emptyView.visibility = if (combined.isEmpty()) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun handleTunnelItemClick(item: TunnelItem) {
+        when (item) {
+            is TunnelItem.OpenVpn -> showProfileActions(item.profile)
+            is TunnelItem.Mesh -> showMeshActions(item.profile)
         }
     }
 
     private fun showImportMenu() {
         val options = arrayOf(
-            getString(R.string.proxy_openvpn_import_file),
-            getString(R.string.proxy_openvpn_import_paste),
+            "OpenVPN · 导入 .ovpn 文件",
+            "OpenVPN · 粘贴配置文本",
+            "EasyTier · 新建组网隧道",
+            "Tailscale · 新建组网隧道",
+            "ZeroTier · 新建组网隧道",
         )
         AlertDialog.Builder(this)
-            .setTitle(R.string.proxy_openvpn_manage_title)
+            .setTitle("添加内网隧道")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> importOvpnFileLauncher.launch(arrayOf("*/*"))
                     1 -> showPasteOvpnDialog()
+                    2 -> showMeshEditor("easytier", null)
+                    3 -> showMeshEditor("tailscale", null)
+                    4 -> showMeshEditor("zerotier", null)
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    private fun showMeshActions(profile: ProxyProfileEntity) {
+        val options = arrayOf(
+            getString(R.string.proxy_action_select_active),
+            "编辑隧道配置",
+            getString(R.string.proxy_openvpn_export_yaml),
+            getString(R.string.proxy_action_delete),
+        )
+        AlertDialog.Builder(this)
+            .setTitle("[${profile.type.uppercase()}] ${profile.name}")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        repository.preferences.setSelectedMeshProfileId(profile.id)
+                        loadProfiles()
+                        if (VpnStatusStore.read(this).state == VpnConnectionState.CONNECTED) {
+                            DualProxyVpnService.reload(this)
+                            toast(getString(R.string.proxy_reloaded_toast))
+                        }
+                    }
+                    1 -> showMeshEditor(profile.type.lowercase(), profile)
+                    2 -> {
+                        pendingExportContent = ProxyExporter.exportToMihomoYaml(listOf(profile))
+                        exportDocumentLauncher.launch("${sanitizeFileName(profile.name)}-${profile.type.lowercase()}.yaml")
+                    }
+                    3 -> {
+                        AlertDialog.Builder(this)
+                            .setMessage(getString(R.string.proxy_delete_confirm, profile.name))
+                            .setPositiveButton(R.string.proxy_action_delete) { _, _ ->
+                                lifecycleScope.launch {
+                                    withContext(Dispatchers.IO) { repository.deleteProxyProfile(profile.id) }
+                                    loadProfiles()
+                                }
+                            }
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show()
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun extractYamlScalar(yaml: String, key: String): String {
+        val prefix = "$key:"
+        for (line in yaml.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith(prefix, ignoreCase = true)) {
+                return trimmed.substringAfter(':').trim().trim('"', '\'')
+            }
+        }
+        return ""
+    }
+
+    private fun extractYamlList(yaml: String, key: String): List<String> {
+        val result = mutableListOf<String>()
+        var inList = false
+        for (line in yaml.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("$key:", ignoreCase = true)) {
+                val rest = trimmed.substringAfter(':').trim()
+                if (rest.startsWith("[") && rest.endsWith("]")) {
+                    rest.removePrefix("[").removeSuffix("]").split(',')
+                        .map { it.trim().trim('"', '\'') }
+                        .filter { it.isNotEmpty() }
+                        .forEach { result += it }
+                    return result
+                }
+                inList = true
+                continue
+            }
+            if (inList) {
+                if (trimmed.startsWith("- ")) {
+                    val v = trimmed.removePrefix("- ").trim().trim('"', '\'')
+                    if (v.isNotEmpty()) result += v
+                } else if (trimmed.isNotEmpty() && !trimmed.startsWith("#")) {
+                    break
+                }
+            }
+        }
+        return result
+    }
+
+    private fun showMeshEditor(meshType: String, existing: ProxyProfileEntity?) {
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        fun addField(label: String, hintText: String, initial: String = "", password: Boolean = false): EditText {
+            container.addView(
+                TextView(this).apply {
+                    text = label
+                    textSize = 12f
+                    setTextColor(getColor(R.color.settings_summary))
+                    setPadding(0, (8 * resources.displayMetrics.density).toInt(), 0, 0)
+                }
+            )
+            val et = EditText(this).apply {
+                hint = hintText
+                setSingleLine(true)
+                inputType = if (password) {
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                } else {
+                    InputType.TYPE_CLASS_TEXT
+                }
+                setText(initial)
+            }
+            container.addView(et)
+            return et
+        }
+
+        val y = existing?.yamlSnippet.orEmpty()
+        fun saveMesh(profile: ProxyProfileEntity) {
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { repository.saveProxyProfile(profile) }
+                if (existing == null && !repository.preferences.current().hasAnyInternalTrack) {
+                    repository.preferences.setSelectedMeshProfileId(profile.id)
+                }
+                loadProfiles()
+                if (VpnStatusStore.read(this@OpenVpnManageActivity).state == VpnConnectionState.CONNECTED &&
+                    repository.preferences.current().selectedMeshProfileId == profile.id
+                ) {
+                    DualProxyVpnService.reload(this@OpenVpnManageActivity)
+                }
+                toast(if (existing == null) "已添加隧道：${profile.name}" else "已保存隧道：${profile.name}")
+            }
+        }
+
+        when (meshType) {
+            "easytier" -> {
+                val nameInput = addField("配置名称", "EasyTier 内网", existing?.name ?: "EasyTier")
+                val netNameInput = addField("网络名 (network-name)", "必填，例如 my-net", extractYamlScalar(y, "network-name"))
+                val netSecretInput = addField("网络密钥 (network-secret)", "必填", extractYamlScalar(y, "network-secret"), password = true)
+                val peersInit = extractYamlList(y, "peers").joinToString(", ").ifBlank {
+                    if (existing == null) "tcp://public.easytier.cn:11010" else ""
+                }
+                val peersInput = addField("引导节点 (peers，逗号分隔)", "tcp://public.easytier.cn:11010", peersInit)
+                val ipv4Input = addField("虚拟 IPv4 (留空则自动 DHCP)", "例如 10.144.144.2", extractYamlScalar(y, "ipv4"))
+                val hostnameInput = addField("主机名 (hostname，可选)", "sillygirl-android", extractYamlScalar(y, "hostname"))
+
+                AlertDialog.Builder(this)
+                    .setTitle(if (existing == null) "新建 EasyTier 隧道" else "编辑 EasyTier：${existing.name}")
+                    .setView(ScrollView(this).apply { addView(container) })
+                    .setPositiveButton(R.string.proxy_action_save) { _, _ ->
+                        val name = nameInput.text.toString().trim().ifEmpty { "EasyTier" }
+                        val netName = netNameInput.text.toString().trim()
+                        val netSecret = netSecretInput.text.toString().trim()
+                        val peers = peersInput.text.toString()
+                            .split(',', '\n', ';')
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                        val ipv4 = ipv4Input.text.toString().trim()
+                        val hostname = hostnameInput.text.toString().trim()
+                        if (netName.isEmpty()) {
+                            toast("请填写网络名 (network-name)")
+                            return@setPositiveButton
+                        }
+                        val sb = StringBuilder()
+                        sb.appendLine("name: ${OvpnExporter.yamlQuote(name)}")
+                        sb.appendLine("type: easytier")
+                        sb.appendLine("network-name: ${OvpnExporter.yamlQuote(netName)}")
+                        if (netSecret.isNotEmpty()) sb.appendLine("network-secret: ${OvpnExporter.yamlQuote(netSecret)}")
+                        if (hostname.isNotEmpty()) sb.appendLine("hostname: ${OvpnExporter.yamlQuote(hostname)}")
+                        if (ipv4.isNotEmpty()) {
+                            sb.appendLine("ipv4: ${OvpnExporter.yamlQuote(ipv4)}")
+                            sb.appendLine("dhcp: false")
+                        } else {
+                            sb.appendLine("dhcp: true")
+                        }
+                        if (peers.isNotEmpty()) {
+                            sb.appendLine("peers:")
+                            peers.forEach { p -> sb.appendLine("  - ${OvpnExporter.yamlQuote(p)}") }
+                        }
+                        sb.appendLine("udp: true")
+                        val now = System.currentTimeMillis()
+                        saveMesh(
+                            ProxyProfileEntity(
+                                id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                                name = name,
+                                type = "easytier",
+                                server = netName,
+                                port = 0,
+                                yamlSnippet = sb.toString().trimEnd(),
+                                rawShareUri = null,
+                                createdAt = existing?.createdAt ?: now,
+                                updatedAt = now,
+                            )
+                        )
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+            "tailscale" -> {
+                val nameInput = addField("配置名称", "Tailscale", existing?.name ?: "Tailscale")
+                val authKeyInput = addField("预授权密钥 (auth-key)", "tskey-auth-...", extractYamlScalar(y, "auth-key"), password = true)
+                val hostnameInput = addField("主机名 (hostname，可选)", "sillygirl-android", extractYamlScalar(y, "hostname"))
+                val controlUrlInput = addField("控制服务器 (control-url，Headscale 可填，官方留空)", "https://controlplane.tailscale.com", extractYamlScalar(y, "control-url"))
+                val exitNodeInput = addField("Exit Node (可选)", "留空仅访问内网", extractYamlScalar(y, "exit-node"))
+
+                AlertDialog.Builder(this)
+                    .setTitle(if (existing == null) "新建 Tailscale 隧道" else "编辑 Tailscale：${existing.name}")
+                    .setView(ScrollView(this).apply { addView(container) })
+                    .setPositiveButton(R.string.proxy_action_save) { _, _ ->
+                        val name = nameInput.text.toString().trim().ifEmpty { "Tailscale" }
+                        val authKey = authKeyInput.text.toString().trim()
+                        val hostname = hostnameInput.text.toString().trim()
+                        val controlUrl = controlUrlInput.text.toString().trim()
+                        val exitNode = exitNodeInput.text.toString().trim()
+                        if (authKey.isEmpty()) {
+                            toast("请填写 Tailscale auth-key")
+                            return@setPositiveButton
+                        }
+                        val sb = StringBuilder()
+                        sb.appendLine("name: ${OvpnExporter.yamlQuote(name)}")
+                        sb.appendLine("type: tailscale")
+                        sb.appendLine("auth-key: ${OvpnExporter.yamlQuote(authKey)}")
+                        if (hostname.isNotEmpty()) sb.appendLine("hostname: ${OvpnExporter.yamlQuote(hostname)}")
+                        if (controlUrl.isNotEmpty()) sb.appendLine("control-url: ${OvpnExporter.yamlQuote(controlUrl)}")
+                        if (exitNode.isNotEmpty()) sb.appendLine("exit-node: ${OvpnExporter.yamlQuote(exitNode)}")
+                        sb.appendLine("accept-routes: true")
+                        sb.appendLine("ephemeral: false")
+                        sb.appendLine("udp: true")
+                        val now = System.currentTimeMillis()
+                        saveMesh(
+                            ProxyProfileEntity(
+                                id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                                name = name,
+                                type = "tailscale",
+                                server = controlUrl.ifEmpty { "tailscale" },
+                                port = 0,
+                                yamlSnippet = sb.toString().trimEnd(),
+                                rawShareUri = null,
+                                createdAt = existing?.createdAt ?: now,
+                                updatedAt = now,
+                            )
+                        )
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+            "zerotier" -> {
+                val nameInput = addField("配置名称", "ZeroTier", existing?.name ?: "ZeroTier")
+                val networkInput = addField("Network ID (16 位十六进制)", "例如 8056c2e21c000001", extractYamlScalar(y, "network"))
+                val secretInput = addField("Identity Secret (可选，留空自动生成)", "", extractYamlScalar(y, "identity-secret"), password = true)
+                val planetInput = addField("自定义 Planet (可选)", "留空使用官方 Planet", extractYamlScalar(y, "planet"))
+
+                AlertDialog.Builder(this)
+                    .setTitle(if (existing == null) "新建 ZeroTier 隧道" else "编辑 ZeroTier：${existing.name}")
+                    .setView(ScrollView(this).apply { addView(container) })
+                    .setPositiveButton(R.string.proxy_action_save) { _, _ ->
+                        val name = nameInput.text.toString().trim().ifEmpty { "ZeroTier" }
+                        val network = networkInput.text.toString().trim()
+                        val secret = secretInput.text.toString().trim()
+                        val planet = planetInput.text.toString().trim()
+                        if (network.isEmpty()) {
+                            toast("请填写 ZeroTier Network ID")
+                            return@setPositiveButton
+                        }
+                        val sb = StringBuilder()
+                        sb.appendLine("name: ${OvpnExporter.yamlQuote(name)}")
+                        sb.appendLine("type: zerotier")
+                        sb.appendLine("network: ${OvpnExporter.yamlQuote(network)}")
+                        if (secret.isNotEmpty()) sb.appendLine("identity-secret: ${OvpnExporter.yamlQuote(secret)}")
+                        if (planet.isNotEmpty()) sb.appendLine("planet: ${OvpnExporter.yamlQuote(planet)}")
+                        sb.appendLine("udp: true")
+                        val now = System.currentTimeMillis()
+                        saveMesh(
+                            ProxyProfileEntity(
+                                id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                                name = name,
+                                type = "zerotier",
+                                server = network,
+                                port = 0,
+                                yamlSnippet = sb.toString().trimEnd(),
+                                rawShareUri = null,
+                                createdAt = existing?.createdAt ?: now,
+                                updatedAt = now,
+                            )
+                        )
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        }
     }
 
     private fun showPasteOvpnDialog() {
@@ -477,18 +798,25 @@ class OpenVpnManageActivity : BaseActivity() {
     }
 }
 
-private class OpenVpnAdapter(
-    private val onClick: (OpenVpnProfileEntity) -> Unit,
-    private val onLongClick: (OpenVpnProfileEntity) -> Unit,
-) : RecyclerView.Adapter<OpenVpnAdapter.VH>() {
+private sealed class TunnelItem {
+    data class OpenVpn(val profile: OpenVpnProfileEntity) : TunnelItem()
+    data class Mesh(val profile: ProxyProfileEntity) : TunnelItem()
+}
 
-    private val items = mutableListOf<OpenVpnProfileEntity>()
-    private var activeId: String? = null
+private class TunnelAdapter(
+    private val onClick: (TunnelItem) -> Unit,
+    private val onLongClick: (TunnelItem) -> Unit,
+) : RecyclerView.Adapter<TunnelAdapter.VH>() {
 
-    fun submit(list: List<OpenVpnProfileEntity>, selectedId: String?) {
+    private val items = mutableListOf<TunnelItem>()
+    private var activeOpenVpnId: String? = null
+    private var activeMeshId: String? = null
+
+    fun submit(list: List<TunnelItem>, selectedOpenVpnId: String?, selectedMeshId: String?) {
         items.clear()
         items.addAll(list)
-        activeId = selectedId
+        activeOpenVpnId = selectedOpenVpnId
+        activeMeshId = selectedMeshId
         notifyDataSetChanged()
     }
 
@@ -502,13 +830,17 @@ private class OpenVpnAdapter(
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val item = items[position]
-        holder.bind(item, item.id == activeId)
+        val isActive = when (item) {
+            is TunnelItem.OpenVpn -> item.profile.id == activeOpenVpnId
+            is TunnelItem.Mesh -> item.profile.id == activeMeshId
+        }
+        holder.bind(item, isActive)
     }
 
     class VH(
         itemView: View,
-        private val onClick: (OpenVpnProfileEntity) -> Unit,
-        private val onLongClick: (OpenVpnProfileEntity) -> Unit,
+        private val onClick: (TunnelItem) -> Unit,
+        private val onLongClick: (TunnelItem) -> Unit,
     ) : RecyclerView.ViewHolder(itemView) {
         private val cardRoot: View = itemView.findViewById(R.id.card_root)
         private val activeDot: View = itemView.findViewById(R.id.view_active_dot)
@@ -516,10 +848,19 @@ private class OpenVpnAdapter(
         private val badgeText: TextView = itemView.findViewById(R.id.text_badge)
         private val endpointText: TextView = itemView.findViewById(R.id.text_endpoint)
 
-        fun bind(item: OpenVpnProfileEntity, isActive: Boolean) {
-            nameText.text = item.name
-            badgeText.text = item.proto.uppercase()
-            endpointText.text = "${item.server}:${item.port} · ${item.cipher} · ${item.auth}"
+        fun bind(item: TunnelItem, isActive: Boolean) {
+            when (item) {
+                is TunnelItem.OpenVpn -> {
+                    nameText.text = item.profile.name
+                    badgeText.text = "OPENVPN"
+                    endpointText.text = "${item.profile.server}:${item.profile.port} · ${item.profile.proto.uppercase()} · ${item.profile.cipher} · ${item.profile.auth}"
+                }
+                is TunnelItem.Mesh -> {
+                    nameText.text = item.profile.name
+                    badgeText.text = item.profile.type.uppercase()
+                    endpointText.text = item.profile.server.ifBlank { item.profile.type.uppercase() }
+                }
+            }
             activeDot.setBackgroundResource(
                 if (isActive) R.drawable.bg_ai_radio_active else R.drawable.bg_ai_radio_inactive
             )

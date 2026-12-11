@@ -588,8 +588,8 @@ class ProxyDashboardActivity : BaseActivity() {
             .setItems(types) { _, which ->
                 val type = types[which].lowercase()
                 startActivity(
-                    Intent(this, ProxyManageActivity::class.java)
-                        .putExtra(ProxyManageActivity.EXTRA_CREATE_MESH_TYPE, type)
+                    Intent(this, OpenVpnManageActivity::class.java)
+                        .putExtra(OpenVpnManageActivity.EXTRA_CREATE_MESH_TYPE, type)
                 )
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -609,12 +609,14 @@ class ProxyDashboardActivity : BaseActivity() {
             actions += { repository.preferences.setSelectedSubscriptionId(s.id) }
             if (sel.selectedSubscriptionId == s.id) checkedIdx = idx
         }
-        proxyProfiles.forEach { p ->
-            val idx = items.size
-            items += "[${p.type.uppercase()}] ${p.name}"
-            actions += { repository.preferences.setSelectedProxyId(p.id) }
-            if (sel.selectedProxyId == p.id) checkedIdx = idx
-        }
+        proxyProfiles
+            .filter { it.type.lowercase() !in ProxyRepository.MESH_TYPES }
+            .forEach { p ->
+                val idx = items.size
+                items += "[${p.type.uppercase()}] ${p.name}"
+                actions += { repository.preferences.setSelectedProxyId(p.id) }
+                if (sel.selectedProxyId == p.id) checkedIdx = idx
+            }
 
         AlertDialog.Builder(this)
             .setTitle(R.string.proxy_track_proxy_title)

@@ -1703,7 +1703,7 @@
     <string name="proxy_core_ready">mihomo core ready (%1$s)</string>
     <string name="proxy_core_missing">libmihomo.so not bundled yet (run android/mihomo-bridge/build.sh)</string>
 
-    <string name="proxy_track_openvpn_title">OpenVPN Tunnel</string>
+    <string name="proxy_track_openvpn_title">Internal Tunnel</string>
     <string name="proxy_track_proxy_title">Proxy Node</string>
     <string name="proxy_track_disabled">Disabled</string>
     <string name="proxy_track_tap_to_switch">Tap to switch or disable</string>
