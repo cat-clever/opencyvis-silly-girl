@@ -1030,7 +1030,7 @@ class ProxyManageActivity : BaseActivity() {
 
                 entries["udp"] = if (udpSwitch.isChecked) "true" else "false"
 
-                val rebuiltYaml = buildYamlFromFlatFields(entries.map { it.key to it.value })
+                val rebuiltYaml = serializeFieldsToYaml(entries)
                 val now = System.currentTimeMillis()
                 val saved = ProxyProfileEntity(
                     id = existing?.id ?: java.util.UUID.randomUUID().toString(),
@@ -1057,7 +1057,7 @@ class ProxyManageActivity : BaseActivity() {
                     ) {
                         DualProxyVpnService.reload(this@ProxyManageActivity)
                     }
-                    toast(if (existing == null) "已添加节点：$name" else getString(R.string.proxy_saved_toast))
+                    toast(if (existing == null) "已添加节点：$name" else "已保存节点：$name")
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
