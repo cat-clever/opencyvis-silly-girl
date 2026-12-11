@@ -59,6 +59,8 @@ class ProxyDashboardActivity : BaseActivity() {
     private lateinit var customRulesSummary: TextView
     private lateinit var bypassCnSwitch: SwitchMaterial
     private lateinit var ovpnGlobalSoloSwitch: SwitchMaterial
+    private lateinit var autoReconnectSwitch: SwitchMaterial
+    private lateinit var debugLogSwitch: SwitchMaterial
 
     private var openVpnProfiles: List<OpenVpnProfileEntity> = emptyList()
     private var proxyProfiles: List<ProxyProfileEntity> = emptyList()
@@ -110,6 +112,8 @@ class ProxyDashboardActivity : BaseActivity() {
         customRulesSummary = findViewById(R.id.text_custom_rules_summary)
         bypassCnSwitch = findViewById(R.id.switch_bypass_cn)
         ovpnGlobalSoloSwitch = findViewById(R.id.switch_ovpn_global_solo)
+        autoReconnectSwitch = findViewById(R.id.switch_auto_reconnect)
+        debugLogSwitch = findViewById(R.id.switch_debug_log)
 
         findViewById<View>(R.id.btn_back).setOnClickListener { finish() }
         findViewById<View>(R.id.btn_preview_yaml).setOnClickListener { showSynthesizedYamlPreview() }
@@ -133,6 +137,20 @@ class ProxyDashboardActivity : BaseActivity() {
         findViewById<View>(R.id.row_internal_rules).setOnClickListener { showInternalRulesEditor() }
         findViewById<View>(R.id.row_custom_rules).setOnClickListener { showCustomRulesEditor() }
         findViewById<View>(R.id.row_geoip_update).setOnClickListener { triggerGeoIpUpdate() }
+        findViewById<View>(R.id.row_view_proxy_logs).setOnClickListener { showProxyLogsDialog() }
+
+        findViewById<View>(R.id.row_auto_reconnect).setOnClickListener { autoReconnectSwitch.toggle() }
+        autoReconnectSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressingSwitchEvents) return@setOnCheckedChangeListener
+            repository.preferences.setAutoReconnect(isChecked)
+        }
+
+        findViewById<View>(R.id.row_debug_log).setOnClickListener { debugLogSwitch.toggle() }
+        debugLogSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressingSwitchEvents) return@setOnCheckedChangeListener
+            repository.preferences.setDebugLogEnabled(isChecked)
+            triggerHotReloadIfConnected()
+        }
 
         findViewById<View>(R.id.row_bypass_cn).setOnClickListener { bypassCnSwitch.toggle() }
         bypassCnSwitch.setOnCheckedChangeListener { _, isChecked ->
@@ -296,10 +314,32 @@ class ProxyDashboardActivity : BaseActivity() {
         speedUpText.text = "↑ ${VpnStatusStore.formatSpeed(status.uploadSpeedBytes)} (${VpnStatusStore.formatBytes(status.uploadTotalBytes)})"
         speedDownText.text = "↓ ${VpnStatusStore.formatSpeed(status.downloadSpeedBytes)} (${VpnStatusStore.formatBytes(status.downloadTotalBytes)})"
 
-        val groups = if (status.state == VpnConnectionState.CONNECTED) status.parseProxyGroups() else emptyList()
+        refreshProxyGroupsCard()
+    }
+
+    private fun resolveAvailableProxyGroups(): List<ProxyGroupSnapshot> {
+        val liveGroups = if (currentStatus.state == VpnConnectionState.CONNECTED) {
+            currentStatus.parseProxyGroups()
+        } else {
+            emptyList()
+        }
+        if (liveGroups.isNotEmpty()) return liveGroups
+
+        val sel = repository.preferences.current()
+        val activeSub = subscriptions.firstOrNull { it.id == sel.selectedSubscriptionId } ?: return emptyList()
+        return SubscriptionFetcher.parseSelectableGroups(activeSub.rawYaml, sel.groupSelections)
+    }
+
+    private fun refreshProxyGroupsCard() {
+        val groups = resolveAvailableProxyGroups()
         if (groups.isNotEmpty()) {
             proxyGroupsCard.visibility = View.VISIBLE
-            proxyGroupsSummary.text = getString(R.string.proxy_groups_summary, groups.size)
+            val preview = groups.take(2).joinToString(" · ") { "${it.name} → ${it.now}" }
+            proxyGroupsSummary.text = if (groups.size > 2) {
+                "$preview（共 ${groups.size} 个策略组）"
+            } else {
+                preview
+            }
         } else {
             proxyGroupsCard.visibility = View.GONE
         }
@@ -348,7 +388,11 @@ class ProxyDashboardActivity : BaseActivity() {
         suppressingSwitchEvents = true
         bypassCnSwitch.isChecked = sel.bypassCn
         ovpnGlobalSoloSwitch.isChecked = sel.openVpnGlobalWhenSolo
+        autoReconnectSwitch.isChecked = sel.autoReconnect
+        debugLogSwitch.isChecked = sel.debugLogEnabled
         suppressingSwitchEvents = false
+
+        refreshProxyGroupsCard()
     }
 
     private fun onConnectToggleClicked() {
@@ -442,7 +486,7 @@ class ProxyDashboardActivity : BaseActivity() {
     }
 
     private fun showLiveProxyGroupPicker() {
-        val groups = currentStatus.parseProxyGroups()
+        val groups = resolveAvailableProxyGroups()
         if (groups.isEmpty()) return
         val labels = groups.map { "${it.name}  →  ${it.now}" }.toTypedArray()
         AlertDialog.Builder(this)
@@ -455,7 +499,11 @@ class ProxyDashboardActivity : BaseActivity() {
                     .setTitle(group.name)
                     .setSingleChoiceItems(nodeNames, curIdx) { d, nodeIdx ->
                         val chosen = nodeNames[nodeIdx]
-                        DualProxyVpnService.selectProxyGroup(this, group.name, chosen)
+                        repository.preferences.setGroupSelection(group.name, chosen)
+                        if (currentStatus.state == VpnConnectionState.CONNECTED) {
+                            DualProxyVpnService.selectProxyGroup(this, group.name, chosen)
+                        }
+                        refreshProxyGroupsCard()
                         toast(getString(R.string.proxy_groups_switched, group.name, chosen))
                         d.dismiss()
                     }
@@ -464,6 +512,40 @@ class ProxyDashboardActivity : BaseActivity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    private fun showProxyLogsDialog() {
+        lifecycleScope.launch {
+            val logs = withContext(Dispatchers.IO) {
+                ProxyLogStore.readTail(this@ProxyDashboardActivity, maxLines = 400)
+            }.ifBlank { getString(R.string.proxy_logs_empty) }
+
+            val pad = (14 * resources.displayMetrics.density).toInt()
+            val tv = TextView(this@ProxyDashboardActivity).apply {
+                text = logs
+                textSize = 11.5f
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTextIsSelectable(true)
+                setPadding(pad, pad, pad, pad)
+            }
+            val scroll = ScrollView(this@ProxyDashboardActivity).apply { addView(tv) }
+            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+
+            AlertDialog.Builder(this@ProxyDashboardActivity)
+                .setTitle(R.string.proxy_view_logs_title)
+                .setView(scroll)
+                .setPositiveButton(android.R.string.ok, null)
+                .setNeutralButton(R.string.proxy_action_copy) { _, _ ->
+                    val cm = getSystemService(ClipboardManager::class.java)
+                    cm?.setPrimaryClip(ClipData.newPlainText("proxy_debug.log", logs))
+                    toast(getString(R.string.proxy_copied_toast))
+                }
+                .setNegativeButton(R.string.proxy_logs_clear) { _, _ ->
+                    ProxyLogStore.clear(this@ProxyDashboardActivity)
+                    toast(getString(R.string.proxy_logs_cleared))
+                }
+                .show()
+        }
     }
 
     private fun showCustomRulesEditor() {

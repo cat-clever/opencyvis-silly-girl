@@ -18,6 +18,10 @@ data class ActiveSelectionState(
     val internalDomains: List<String> = emptyList(),
     /** User-defined mihomo rules prepended before subscription / default rules. */
     val customRules: List<String> = emptyList(),
+    /** Persisted node selection per subscription `select` proxy-group (groupName -> nodeName). */
+    val groupSelections: Map<String, String> = emptyMap(),
+    val debugLogEnabled: Boolean = false,
+    val autoReconnect: Boolean = false,
     val bypassCn: Boolean = true,
     val openVpnGlobalWhenSolo: Boolean = false,
 ) {
@@ -108,6 +112,16 @@ class ProxyPreferences(context: Context) {
         )
     }
 
+    fun setGroupSelection(groupName: String, nodeName: String) = update {
+        val next = it.groupSelections.toMutableMap()
+        next[groupName] = nodeName
+        it.copy(groupSelections = next)
+    }
+
+    fun setDebugLogEnabled(enabled: Boolean) = update { it.copy(debugLogEnabled = enabled) }
+
+    fun setAutoReconnect(enabled: Boolean) = update { it.copy(autoReconnect = enabled) }
+
     private fun readFromDisk(): ActiveSelectionState {
         val file = stateFile
         if (!file.exists()) return ActiveSelectionState()
@@ -131,6 +145,15 @@ class ProxyPreferences(context: Context) {
             } else {
                 emptyList()
             }
+            val groupSelections = mutableMapOf<String, String>()
+            json.optJSONObject("groupSelections")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k, "")
+                    if (k.isNotBlank() && v.isNotBlank()) groupSelections[k] = v
+                }
+            }
             ActiveSelectionState(
                 selectedOpenVpnId = json.optString("selectedOpenVpnId", "").ifBlank { null },
                 selectedProxyId = json.optString("selectedProxyId", "").ifBlank { null },
@@ -139,6 +162,9 @@ class ProxyPreferences(context: Context) {
                 internalCidrs = cidrs,
                 internalDomains = domains,
                 customRules = customRules,
+                groupSelections = groupSelections,
+                debugLogEnabled = json.optBoolean("debugLogEnabled", false),
+                autoReconnect = json.optBoolean("autoReconnect", false),
                 bypassCn = json.optBoolean("bypassCn", true),
                 openVpnGlobalWhenSolo = json.optBoolean("openVpnGlobalWhenSolo", false),
             )
@@ -156,6 +182,9 @@ class ProxyPreferences(context: Context) {
             put("internalCidrs", JSONArray(value.internalCidrs))
             put("internalDomains", JSONArray(value.internalDomains))
             put("customRules", JSONArray(value.customRules))
+            put("groupSelections", JSONObject(value.groupSelections))
+            put("debugLogEnabled", value.debugLogEnabled)
+            put("autoReconnect", value.autoReconnect)
             put("bypassCn", value.bypassCn)
             put("openVpnGlobalWhenSolo", value.openVpnGlobalWhenSolo)
         }

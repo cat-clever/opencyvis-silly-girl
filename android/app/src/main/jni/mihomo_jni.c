@@ -21,6 +21,7 @@ typedef char* (*get_traffic_stats_fn)(void);
 typedef char* (*get_core_version_fn)(void);
 typedef char* (*get_proxy_groups_fn)(void);
 typedef char* (*select_proxy_group_fn)(const char* groupName, const char* proxyName);
+typedef void (*set_debug_log_enabled_fn)(int enabled);
 typedef void (*free_cstring_fn)(char* ptr);
 
 static pthread_mutex_t g_lib_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -34,6 +35,7 @@ static get_traffic_stats_fn g_get_traffic_stats = NULL;
 static get_core_version_fn g_get_core_version = NULL;
 static get_proxy_groups_fn g_get_proxy_groups = NULL;
 static select_proxy_group_fn g_select_proxy_group = NULL;
+static set_debug_log_enabled_fn g_set_debug_log_enabled = NULL;
 static free_cstring_fn g_free_cstring = NULL;
 
 static JavaVM* g_jvm = NULL;
@@ -58,6 +60,7 @@ static int ensure_library_loaded_locked(void) {
     g_get_core_version = (get_core_version_fn) dlsym(g_lib_handle, "GetCoreVersion");
     g_get_proxy_groups = (get_proxy_groups_fn) dlsym(g_lib_handle, "GetProxyGroups");
     g_select_proxy_group = (select_proxy_group_fn) dlsym(g_lib_handle, "SelectProxyGroup");
+    g_set_debug_log_enabled = (set_debug_log_enabled_fn) dlsym(g_lib_handle, "SetDebugLogEnabled");
     g_free_cstring = (free_cstring_fn) dlsym(g_lib_handle, "FreeCString");
 
     if (g_start_core == NULL || g_stop_core == NULL) {
@@ -211,6 +214,24 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeStartCore(
     return result;
 }
 
+JNIEXPORT void JNICALL
+Java_ai_sillygirl_proxy_MihomoNative_nativeSetDebugLogEnabled(
+    JNIEnv* env,
+    jobject thiz,
+    jboolean enabled
+) {
+    (void) env;
+    (void) thiz;
+    pthread_mutex_lock(&g_lib_mutex);
+    int ok = ensure_library_loaded_locked();
+    set_debug_log_enabled_fn fn = g_set_debug_log_enabled;
+    pthread_mutex_unlock(&g_lib_mutex);
+
+    if (ok && fn != NULL) {
+        fn(enabled == JNI_TRUE ? 1 : 0);
+    }
+}
+
 JNIEXPORT jstring JNICALL
 Java_ai_sillygirl_proxy_MihomoNative_nativeReloadConfig(
     JNIEnv* env,
@@ -237,6 +258,24 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeReloadConfig(
     jstring result = (*env)->NewStringUTF(env, err);
     release_go_string(err);
     return result;
+}
+
+JNIEXPORT void JNICALL
+Java_ai_sillygirl_proxy_MihomoNative_nativeSetDebugLogEnabled(
+    JNIEnv* env,
+    jobject thiz,
+    jboolean enabled
+) {
+    (void) env;
+    (void) thiz;
+    pthread_mutex_lock(&g_lib_mutex);
+    int ok = ensure_library_loaded_locked();
+    set_debug_log_enabled_fn fn = g_set_debug_log_enabled;
+    pthread_mutex_unlock(&g_lib_mutex);
+
+    if (ok && fn != NULL) {
+        fn(enabled == JNI_TRUE ? 1 : 0);
+    }
 }
 
 JNIEXPORT void JNICALL
@@ -332,4 +371,22 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeSelectProxyGroup(
     jstring result = (*env)->NewStringUTF(env, err);
     release_go_string(err);
     return result;
+}
+
+JNIEXPORT void JNICALL
+Java_ai_sillygirl_proxy_MihomoNative_nativeSetDebugLogEnabled(
+    JNIEnv* env,
+    jobject thiz,
+    jboolean enabled
+) {
+    (void) env;
+    (void) thiz;
+    pthread_mutex_lock(&g_lib_mutex);
+    int ok = ensure_library_loaded_locked();
+    set_debug_log_enabled_fn fn = g_set_debug_log_enabled;
+    pthread_mutex_unlock(&g_lib_mutex);
+
+    if (ok && fn != NULL) {
+        fn(enabled == JNI_TRUE ? 1 : 0);
+    }
 }

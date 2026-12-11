@@ -286,7 +286,91 @@ object SubscriptionFetcher {
         return sb.toString()
     }
 
-    private fun extractInlineName(dashLine: String): String? = extractInlineField(dashLine, "name")
+    internal fun extractInlineName(dashLine: String): String? = extractInlineField(dashLine, "name")
+
+    /**
+     * Statically parses all `select` strategy groups and their candidate nodes from
+     * a subscription YAML so the user can configure which node each rule/group uses
+     * even before connecting.
+     */
+    fun parseSelectableGroups(
+        yaml: String,
+        savedSelections: Map<String, String> = emptyMap(),
+    ): List<ProxyGroupSnapshot> {
+        val groups = mutableListOf<ProxyGroupSnapshot>()
+        var inGroups = false
+        var currentName: String? = null
+        var currentType: String? = null
+        var inProxiesList = false
+        val currentProxies = mutableListOf<String>()
+
+        fun commit() {
+            val name = currentName
+            if (name != null && currentType.equals("select", ignoreCase = true) && currentProxies.isNotEmpty()) {
+                val saved = savedSelections[name]?.takeIf { it in currentProxies }
+                groups += ProxyGroupSnapshot(
+                    name = name,
+                    now = saved ?: currentProxies.first(),
+                    all = currentProxies.toList(),
+                )
+            }
+            currentName = null
+            currentType = null
+            inProxiesList = false
+            currentProxies.clear()
+        }
+
+        for (rawLine in yaml.lines()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            val indent = rawLine.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+
+            if (indent == 0 && !trimmed.startsWith("-")) {
+                commit()
+                inGroups = trimmed.substringBefore(':').trim().equals("proxy-groups", ignoreCase = true)
+                continue
+            }
+            if (!inGroups) continue
+
+            if (indent <= 2 && trimmed.startsWith("- ")) {
+                commit()
+                currentName = extractInlineName(trimmed)
+                currentType = extractInlineField(trimmed, "type")
+                // Handle inline flow array `proxies: [A, B]`
+                val inlineArr = Regex("""proxies\s*:\s*\[([^\]]*)]""").find(trimmed)
+                if (inlineArr != null) {
+                    inlineArr.groupValues[1].split(',')
+                        .map { it.trim().trim('"', '\'') }
+                        .filter { it.isNotEmpty() }
+                        .forEach { currentProxies += it }
+                }
+            } else if (trimmed.startsWith("name:") && currentName == null) {
+                currentName = trimmed.substringAfter(':').trim().trim('"', '\'')
+                inProxiesList = false
+            } else if (trimmed.startsWith("type:") && currentType == null) {
+                currentType = trimmed.substringAfter(':').trim().trim('"', '\'')
+                inProxiesList = false
+            } else if (trimmed.startsWith("proxies:")) {
+                val rest = trimmed.substringAfter(':').trim()
+                if (rest.startsWith("[") && rest.endsWith("]")) {
+                    rest.removePrefix("[").removeSuffix("]").split(',')
+                        .map { it.trim().trim('"', '\'') }
+                        .filter { it.isNotEmpty() }
+                        .forEach { currentProxies += it }
+                    inProxiesList = false
+                } else {
+                    inProxiesList = true
+                }
+            } else if (inProxiesList && trimmed.startsWith("- ")) {
+                val item = trimmed.removePrefix("- ").trim().trim('"', '\'')
+                if (item.isNotEmpty()) currentProxies += item
+            } else if (!trimmed.startsWith("-")) {
+                inProxiesList = false
+            }
+        }
+        commit()
+        return groups
+    }
 
     private fun extractInlineField(dashLine: String, field: String): String? {
         val afterDash = dashLine.removePrefix("- ").trim()

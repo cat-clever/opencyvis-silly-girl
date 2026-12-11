@@ -285,43 +285,89 @@ class ProxyManageActivity : BaseActivity() {
             setPadding(pad, pad / 2, pad, 0)
         }
 
-        fun addField(label: String, initial: String, inputTypeFlags: Int = InputType.TYPE_CLASS_TEXT): EditText {
+        // Flatten every key-value in yamlSnippet (including nested blocks like reality-opts.public-key)
+        val parsedFields = flattenYamlToFields(profile.yamlSnippet).toMutableList()
+        fun ensureField(key: String, defaultVal: String) {
+            if (parsedFields.none { it.first.equals(key, ignoreCase = true) }) {
+                parsedFields.add(0, key to defaultVal)
+            }
+        }
+        ensureField("port", profile.port.toString())
+        ensureField("server", profile.server)
+        ensureField("type", profile.type)
+        ensureField("name", profile.name)
+
+        // Also offer common protocol-specific optional fields if missing so users can easily fill them
+        val commonSuggestions = when (profile.type.lowercase()) {
+            "vless" -> listOf("uuid", "network", "tls", "udp", "flow", "servername", "client-fingerprint", "skip-cert-verify", "reality-opts.public-key", "reality-opts.short-id")
+            "trojan" -> listOf("password", "sni", "udp", "network", "client-fingerprint", "skip-cert-verify")
+            "vmess" -> listOf("uuid", "alterId", "cipher", "tls", "udp", "network", "servername", "skip-cert-verify")
+            "ss" -> listOf("cipher", "password", "udp")
+            "hysteria2" -> listOf("password", "sni", "skip-cert-verify", "obfs", "obfs-password")
+            else -> emptyList()
+        }
+        for (suggested in commonSuggestions) {
+            if (parsedFields.none { it.first.equals(suggested, ignoreCase = true) }) {
+                parsedFields += suggested to ""
+            }
+        }
+
+        val fieldInputs = linkedMapOf<String, EditText>()
+        val fieldsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        fun addFieldRow(key: String, initialValue: String) {
             val tv = TextView(this).apply {
-                text = label
+                text = key
                 textSize = 12f
+                typeface = Typeface.MONOSPACE
                 setTextColor(getColor(R.color.settings_summary))
                 setPadding(0, (8 * resources.displayMetrics.density).toInt(), 0, 0)
             }
             val et = EditText(this).apply {
                 setSingleLine(true)
-                inputType = inputTypeFlags
-                setText(initial)
+                hint = "留空则不写入该字段"
+                inputType = if (key.equals("port", true) || key.equals("alterId", true)) {
+                    InputType.TYPE_CLASS_NUMBER
+                } else {
+                    InputType.TYPE_CLASS_TEXT
+                }
+                setText(initialValue)
             }
-            container.addView(tv)
-            container.addView(et)
-            return et
+            fieldsContainer.addView(tv)
+            fieldsContainer.addView(et)
+            fieldInputs[key] = et
         }
 
-        val nameInput = addField("节点名称", profile.name)
-        val typeInput = addField("协议类型 (vless / trojan / vmess / ss / hysteria2)", profile.type)
-        val serverInput = addField(getString(R.string.proxy_field_server), profile.server)
-        val portInput = addField(getString(R.string.proxy_field_port), profile.port.toString(), InputType.TYPE_CLASS_NUMBER)
+        for ((k, v) in parsedFields) {
+            addFieldRow(k, v)
+        }
 
-        val yamlLabel = TextView(this).apply {
-            text = getString(R.string.proxy_nodes_edit_yaml_label)
-            textSize = 12f
-            setTextColor(getColor(R.color.settings_summary))
-            setPadding(0, (12 * resources.displayMetrics.density).toInt(), 0, 0)
+        val addFieldBtn = TextView(this).apply {
+            text = getString(R.string.proxy_nodes_add_field)
+            textSize = 13.5f
+            setTextColor(getColor(R.color.settings_accent))
+            setPadding(0, (14 * resources.displayMetrics.density).toInt(), 0, (6 * resources.displayMetrics.density).toInt())
+            setOnClickListener {
+                val keyEt = EditText(this@ProxyManageActivity).apply {
+                    hint = "字段名（支持嵌套，如 ws-opts.path）"
+                    setSingleLine(true)
+                }
+                AlertDialog.Builder(this@ProxyManageActivity)
+                    .setTitle(R.string.proxy_nodes_add_field)
+                    .setView(keyEt)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        val newKey = keyEt.text.toString().trim()
+                        if (newKey.isNotEmpty() && !fieldInputs.containsKey(newKey)) {
+                            addFieldRow(newKey, "")
+                        }
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
         }
-        val yamlInput = EditText(this).apply {
-            typeface = Typeface.MONOSPACE
-            textSize = 12.5f
-            minLines = 8
-            maxLines = 18
-            setText(profile.yamlSnippet)
-        }
-        container.addView(yamlLabel)
-        container.addView(yamlInput)
+
+        container.addView(fieldsContainer)
+        container.addView(addFieldBtn)
 
         val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.proxy_nodes_edit)
@@ -332,40 +378,37 @@ class ProxyManageActivity : BaseActivity() {
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val newName = nameInput.text.toString().trim()
-                val newType = typeInput.text.toString().trim().lowercase()
-                val newServer = serverInput.text.toString().trim()
-                val newPort = portInput.text.toString().trim().toIntOrNull()
-                val rawYaml = yamlInput.text.toString().trim()
+                val collected = linkedMapOf<String, String>()
+                for ((k, et) in fieldInputs) {
+                    val v = et.text.toString().trim()
+                    if (v.isNotEmpty()) {
+                        collected[k] = v
+                    }
+                }
+
+                val newName = collected["name"].orEmpty()
+                val newType = collected["type"].orEmpty().lowercase()
+                val newServer = collected["server"].orEmpty()
+                val newPort = collected["port"]?.toIntOrNull()
 
                 if (newName.isEmpty() || newType.isEmpty() || newServer.isEmpty()) {
-                    toast("名称、协议类型与服务器地址不能为空")
+                    toast("name、type 与 server 不能为空")
                     return@setOnClickListener
                 }
                 if (newPort == null || newPort !in 1..65535) {
-                    toast("端口必须在 1-65535 之间")
-                    return@setOnClickListener
-                }
-                if (rawYaml.isEmpty()) {
-                    toast("YAML 配置不能为空")
+                    toast("port 必须在 1-65535 之间")
                     return@setOnClickListener
                 }
 
-                // Sync edited top-level fields back into yamlSnippet so both stay consistent
-                val syncedYaml = syncTopLevelYamlFields(
-                    yamlSnippet = rawYaml,
-                    name = newName,
-                    type = newType,
-                    server = newServer,
-                    port = newPort,
-                )
+                collected["type"] = newType
+                val newYaml = serializeFieldsToYaml(collected)
 
                 val updated = profile.copy(
                     name = newName,
                     type = newType,
                     server = newServer,
                     port = newPort,
-                    yamlSnippet = syncedYaml,
+                    yamlSnippet = newYaml,
                 )
 
                 lifecycleScope.launch {
@@ -386,39 +429,95 @@ class ProxyManageActivity : BaseActivity() {
         dialog.show()
     }
 
-    private fun syncTopLevelYamlFields(
-        yamlSnippet: String,
-        name: String,
-        type: String,
-        server: String,
-        port: Int,
-    ): String {
-        val updates = linkedMapOf(
-            "name" to OvpnExporter.yamlQuote(name),
-            "type" to type,
-            "server" to OvpnExporter.yamlQuote(server),
-            "port" to port.toString(),
-        )
-        val seen = mutableSetOf<String>()
-        val result = mutableListOf<String>()
+    /**
+     * Flattens a mihomo proxy YAML snippet (including nested maps like `reality-opts`,
+     * `ws-opts`, `ws-opts.headers`, `grpc-opts`) into ordered `(dotKey, value)` pairs.
+     */
+    private fun flattenYamlToFields(yamlSnippet: String): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        val pathStack = mutableListOf<Pair<Int, String>>() // (indent, key)
 
-        for (line in yamlSnippet.lines()) {
-            val isTopLevel = line.isNotEmpty() && !line.startsWith(" ") && !line.startsWith("\t")
-            if (isTopLevel && line.contains(':')) {
-                val key = line.substringBefore(':').trim().lowercase()
-                val replacement = updates[key]
-                if (replacement != null) {
-                    result += "$key: $replacement"
-                    seen += key
-                    continue
-                }
+        for (rawLine in yamlSnippet.lines()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            val indent = rawLine.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+            val colon = trimmed.indexOf(':')
+            if (colon <= 0) continue
+
+            val key = trimmed.substring(0, colon).trim()
+            val value = trimmed.substring(colon + 1).trim()
+
+            while (pathStack.isNotEmpty() && pathStack.last().first >= indent) {
+                pathStack.removeAt(pathStack.lastIndex)
             }
-            result += line
+
+            if (value.isEmpty()) {
+                pathStack += indent to key
+            } else {
+                val fullKey = if (pathStack.isEmpty()) key
+                else pathStack.joinToString(".") { it.second } + ".$key"
+                val unquoted = if (
+                    (value.startsWith("\"") && value.endsWith("\"")) ||
+                    (value.startsWith("'") && value.endsWith("'"))
+                ) {
+                    value.substring(1, value.length - 1)
+                } else {
+                    value
+                }
+                out += fullKey to unquoted
+            }
+        }
+        return out
+    }
+
+    /**
+     * Serializes ordered `(dotKey, value)` pairs back into properly indented mihomo YAML.
+     */
+    private fun serializeFieldsToYaml(fields: Map<String, String>): String {
+        val root = linkedMapOf<String, Any>()
+
+        for ((dotKey, rawVal) in fields) {
+            val parts = dotKey.split('.').map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.isEmpty()) continue
+            var cursor = root
+            for (i in 0 until parts.lastIndex) {
+                val seg = parts[i]
+                @Suppress("UNCHECKED_CAST")
+                val next = cursor.getOrPut(seg) { linkedMapOf<String, Any>() } as? MutableMap<String, Any>
+                    ?: linkedMapOf<String, Any>().also { cursor[seg] = it }
+                cursor = next
+            }
+            cursor[parts.last()] = rawVal
         }
 
-        // Prepend any missing required fields
-        val missing = updates.filterKeys { it !in seen }.map { (k, v) -> "$k: $v" }
-        return (missing + result).joinToString("\n").trimEnd()
+        val sb = StringBuilder()
+        fun emitMap(map: Map<String, Any>, indent: Int) {
+            val prefix = " ".repeat(indent)
+            for ((k, v) in map) {
+                if (v is Map<*, *>) {
+                    @Suppress("UNCHECKED_CAST")
+                    val child = v as Map<String, Any>
+                    if (child.isNotEmpty()) {
+                        sb.appendLine("$prefix$k:")
+                        emitMap(child, indent + 2)
+                    }
+                } else {
+                    val str = v.toString()
+                    sb.appendLine("$prefix$k: ${formatYamlScalar(k, str)}")
+                }
+            }
+        }
+        emitMap(root, 0)
+        return sb.toString().trimEnd()
+    }
+
+    private fun formatYamlScalar(key: String, value: String): String {
+        if (value == "true" || value == "false") return value
+        if (value.startsWith("[") && value.endsWith("]")) return value
+        if (key.equals("port", true) || key.equals("alterId", true)) {
+            if (value.toIntOrNull() != null) return value
+        }
+        return OvpnExporter.yamlQuote(value)
     }
 
     private fun showQrDialog(title: String, payload: String) {

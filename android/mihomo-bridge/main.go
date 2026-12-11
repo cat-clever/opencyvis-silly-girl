@@ -12,15 +12,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	"github.com/metacubex/mihomo/common/observable"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
+	mihomolog "github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
@@ -29,8 +34,58 @@ var (
 	coreMu          sync.Mutex
 	globalProtectFn C.protect_fn
 	currentTunFd    int = -1
+	currentHomeDir  string
 	coreRunning     bool
+
+	debugLogEnabled atomic.Bool
+	logSubMu        sync.Mutex
+	logSub          observable.Subscription[mihomolog.Event]
 )
+
+func ensureLogSubscriberLocked() {
+	if logSub != nil {
+		return
+	}
+	sub := mihomolog.Subscribe()
+	logSub = sub
+	go func(ch observable.Subscription[mihomolog.Event]) {
+		for ev := range ch {
+			if !debugLogEnabled.Load() && ev.LogLevel < mihomolog.ERROR {
+				continue
+			}
+			coreMu.Lock()
+			dir := currentHomeDir
+			coreMu.Unlock()
+			if dir == "" {
+				continue
+			}
+			logPath := filepath.Join(dir, "proxy_debug.log")
+			if fi, err := os.Stat(logPath); err == nil && fi.Size() > 256*1024 {
+				if data, rerr := os.ReadFile(logPath); rerr == nil && len(data) > 160*1024 {
+					_ = os.WriteFile(logPath, data[len(data)-160*1024:], 0o600)
+				}
+			}
+			f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				continue
+			}
+			ts := time.Now().Format("15:04:05.000")
+			_, _ = fmt.Fprintf(f, "[%s][mihomo/%s] %s\n", ts, ev.LogLevel.String(), ev.Payload)
+			_ = f.Close()
+		}
+	}(sub)
+}
+
+//export SetDebugLogEnabled
+func SetDebugLogEnabled(enabled C.int) {
+	on := enabled != 0
+	debugLogEnabled.Store(on)
+	if on {
+		mihomolog.SetLevel(mihomolog.DEBUG)
+	} else {
+		mihomolog.SetLevel(mihomolog.INFO)
+	}
+}
 
 //export RegisterProtectCallback
 func RegisterProtectCallback(fn C.protect_fn) {
@@ -61,6 +116,10 @@ func StartCore(homeDir *C.char, configYaml *C.char, tunFd C.int) *C.char {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return C.CString(fmt.Sprintf("mkdir homeDir failed: %v", err))
 	}
+	currentHomeDir = dir
+	logSubMu.Lock()
+	ensureLogSubscriberLocked()
+	logSubMu.Unlock()
 	constant.SetHomeDir(dir)
 
 	cfg, err := executor.ParseWithBytes([]byte(yamlStr))

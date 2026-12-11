@@ -131,6 +131,12 @@ object MihomoNative {
             .getOrElse { it.message ?: "切换策略组失败" }
     }
 
+    fun setDebugLogEnabled(enabled: Boolean) {
+        if (!jniLoaded) return
+        runCatching { nativeSetDebugLogEnabled(enabled) }
+            .onFailure { Log.w(TAG, "nativeSetDebugLogEnabled failed: ${it.message}") }
+    }
+
     private external fun nativeIsCoreAvailable(): Boolean
     private external fun nativeGetCoreVersion(): String
     private external fun nativeInitProtectCallback(): Boolean
@@ -141,4 +147,5 @@ object MihomoNative {
     private external fun nativeGetTrafficStats(): String?
     private external fun nativeGetProxyGroups(): String?
     private external fun nativeSelectProxyGroup(groupName: String, proxyName: String): String?
+    private external fun nativeSetDebugLogEnabled(enabled: Boolean)
 }

@@ -1762,4 +1762,15 @@
     <string name="proxy_field_auth">认证摘要（auth）</string>
     <string name="proxy_nodes_edit">编辑节点全部配置</string>
     <string name="proxy_nodes_edit_yaml_label">完整节点 YAML 配置（可编辑所有协议字段）</string>
+    <string name="proxy_nodes_add_field">+ 添加配置项</string>
+
+    <string name="proxy_auto_reconnect_title">断线自动重连 / 启动自动连接</string>
+    <string name="proxy_auto_reconnect_summary">打开 App 时自动连接代理，运行中异常断线或切网后自动重连</string>
+    <string name="proxy_debug_log_title">代理调试日志</string>
+    <string name="proxy_debug_log_summary">开启 debug 级别内核日志，记录 OpenVPN、代理握手与分流详情</string>
+    <string name="proxy_view_logs_title">查看代理调试日志</string>
+    <string name="proxy_view_logs_summary">查看、复制或清空双协议内核与 VPN 运行日志</string>
+    <string name="proxy_logs_empty">暂无日志。请开启「代理调试日志」并点击连接以捕获排查信息。</string>
+    <string name="proxy_logs_clear">清空</string>
+    <string name="proxy_logs_cleared">日志已清空</string>
 </resources>

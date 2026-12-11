@@ -73,11 +73,18 @@ class DualProxyVpnService : VpnService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var tunInterface: ParcelFileDescriptor? = null
     private var statsJob: Job? = null
+    private var reconnectJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastActiveNetwork: Network? = null
 
     @Volatile
     private var isConnected = false
+
+    @Volatile
+    private var userInitiatedStop = false
+
+    @Volatile
+    private var reconnectAttempt = 0
 
     @Volatile
     private var currentOpenVpnName: String? = null
@@ -93,6 +100,10 @@ class DualProxyVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                userInitiatedStop = true
+                reconnectJob?.cancel()
+                reconnectJob = null
+                ProxyLogStore.append(this, "INFO", "User requested VPN stop")
                 stopVpn(clearError = true)
                 return START_NOT_STICKY
             }
@@ -108,6 +119,11 @@ class DualProxyVpnService : VpnService() {
                 if (isConnected && g.isNotBlank() && p.isNotBlank()) {
                     serviceScope.launch {
                         val err = MihomoNative.selectProxyGroup(g, p)
+                        ProxyLogStore.append(
+                            this@DualProxyVpnService,
+                            if (err == null) "INFO" else "ERROR",
+                            "Select group [$g] -> [$p]${if (err != null) " failed: $err" else ""}",
+                        )
                         val groupsJson = MihomoNative.getProxyGroupsJson()
                         VpnStatusStore.write(
                             this@DualProxyVpnService,
@@ -121,6 +137,9 @@ class DualProxyVpnService : VpnService() {
                 return START_STICKY
             }
             ACTION_START, null -> {
+                userInitiatedStop = false
+                reconnectJob?.cancel()
+                reconnectJob = null
                 promoteForeground(getString(R.string.proxy_notif_connecting))
                 serviceScope.launch { startVpn() }
                 return START_STICKY
@@ -131,6 +150,8 @@ class DualProxyVpnService : VpnService() {
 
     override fun onRevoke() {
         Log.i(TAG, "VPN permission revoked by system")
+        userInitiatedStop = true
+        ProxyLogStore.append(this, "WARN", "VPN permission revoked by system")
         stopVpn(clearError = true)
         super.onRevoke()
     }
@@ -198,22 +219,34 @@ class DualProxyVpnService : VpnService() {
         }
 
         tunInterface = pfd
+        MihomoNative.setDebugLogEnabled(selection.debugLogEnabled)
         MihomoNative.setProtectHandler { fd -> protect(fd) }
+        ProxyLogStore.append(
+            this,
+            "INFO",
+            "Starting mihomo core (tunFd=${pfd.fd}, openVpn=${currentOpenVpnName ?: "none"}, proxy=${currentProxyName ?: "none"}, mode=${selection.routingMode.storageValue})",
+        )
 
         val startErr = MihomoNative.startCore(homeDir.absolutePath, yaml, pfd.fd)
         if (startErr != null) {
             Log.e(TAG, "MihomoNative.startCore failed: $startErr")
+            ProxyLogStore.appendAlways(this, "ERROR", "startCore failed: $startErr")
             tearDownCoreAndTun()
-            failAndStop(startErr)
+            failAndStop(startErr, allowAutoReconnect = selection.autoReconnect)
             return
         }
 
+        // Apply persisted strategy group selections
+        applySavedGroupSelections(selection.groupSelections)
+
         isConnected = true
+        reconnectAttempt = 0
         registerNetworkCallback()
         startStatsPolling()
 
         val subtitle = buildActiveSummary(currentOpenVpnName, currentProxyName)
         promoteForeground(subtitle)
+        ProxyLogStore.append(this, "INFO", "VPN connected ($subtitle)")
         VpnStatusStore.write(
             this,
             VpnRuntimeStatus(
@@ -246,15 +279,20 @@ class DualProxyVpnService : VpnService() {
         val homeDir = File(filesDir, "mihomo").apply { mkdirs() }
         runCatching { File(homeDir, "runtime_config.yaml").writeText(yaml, Charsets.UTF_8) }
 
+        MihomoNative.setDebugLogEnabled(selection.debugLogEnabled)
         val reloadErr = MihomoNative.reloadConfig(yaml)
         if (reloadErr != null) {
             Log.e(TAG, "MihomoNative.reloadConfig failed: $reloadErr")
+            ProxyLogStore.appendAlways(this, "ERROR", "reloadConfig failed: $reloadErr")
             VpnStatusStore.write(
                 this,
                 VpnStatusStore.read(this).copy(errorMessage = reloadErr)
             )
             return
         }
+
+        applySavedGroupSelections(selection.groupSelections)
+        ProxyLogStore.append(this, "INFO", "Hot-reloaded mihomo config")
 
         currentOpenVpnName = openVpn?.name
         currentProxyName = subscription?.name ?: proxy?.name
@@ -290,10 +328,34 @@ class DualProxyVpnService : VpnService() {
         stopSelf()
     }
 
-    private fun failAndStop(message: String) {
+    private fun failAndStop(message: String, allowAutoReconnect: Boolean = false) {
         isConnected = false
         statsJob?.cancel()
         statsJob = null
+
+        if (allowAutoReconnect && !userInitiatedStop) {
+            reconnectAttempt++
+            val delaySec = minOf(15, 3 + reconnectAttempt * 3)
+            ProxyLogStore.appendAlways(this, "WARN", "Connection failed ($message), auto-reconnecting in ${delaySec}s (#$reconnectAttempt)")
+            VpnStatusStore.write(
+                this,
+                VpnRuntimeStatus(
+                    state = VpnConnectionState.CONNECTING,
+                    errorMessage = "$message（${delaySec}s 后自动重连）",
+                    activeOpenVpnName = currentOpenVpnName,
+                    activeProxyName = currentProxyName,
+                )
+            )
+            reconnectJob?.cancel()
+            reconnectJob = serviceScope.launch {
+                delay(delaySec * 1000L)
+                if (!userInitiatedStop && ProxyPreferences(this@DualProxyVpnService).current().autoReconnect) {
+                    startVpn()
+                }
+            }
+            return
+        }
+
         unregisterNetworkCallback()
         VpnStatusStore.write(
             this,
@@ -306,6 +368,15 @@ class DualProxyVpnService : VpnService() {
         )
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    private fun applySavedGroupSelections(selections: Map<String, String>) {
+        for ((group, node) in selections) {
+            val err = MihomoNative.selectProxyGroup(group, node)
+            if (err == null) {
+                ProxyLogStore.append(this, "INFO", "Applied saved group [$group] -> [$node]")
+            }
+        }
     }
 
     private fun tearDownCoreAndTun() {
@@ -353,10 +424,20 @@ class DualProxyVpnService : VpnService() {
             override fun onAvailable(network: Network) {
                 val prev = lastActiveNetwork
                 lastActiveNetwork = network
-                if (prev != null && prev != network && isConnected) {
-                    Log.i(TAG, "Underlying network switched, notifying mihomo core")
-                    MihomoNative.notifyNetworkChanged()
+                if (prev != null && prev != network) {
+                    if (isConnected) {
+                        Log.i(TAG, "Underlying network switched, notifying mihomo core")
+                        ProxyLogStore.append(this@DualProxyVpnService, "INFO", "Underlying network switched; flushing stale sockets")
+                        MihomoNative.notifyNetworkChanged()
+                    } else if (!userInitiatedStop && ProxyPreferences(this@DualProxyVpnService).current().autoReconnect) {
+                        ProxyLogStore.append(this@DualProxyVpnService, "INFO", "Network restored; triggering auto-reconnect")
+                        serviceScope.launch { startVpn() }
+                    }
                 }
+            }
+
+            override fun onLost(network: Network) {
+                ProxyLogStore.append(this@DualProxyVpnService, "WARN", "Underlying network lost")
             }
         }
         networkCallback = cb

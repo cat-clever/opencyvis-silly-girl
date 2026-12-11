@@ -46,10 +46,11 @@ object ConfigSynthesizer {
         proxy: ProxyProfileEntity?,
         state: ActiveSelectionState,
     ): String {
+        val logLevel = if (state.debugLogEnabled) "debug" else "info"
         val sb = StringBuilder()
         sb.appendLine("mixed-port: 7890")
         sb.appendLine("mode: rule")
-        sb.appendLine("log-level: info")
+        sb.appendLine("log-level: $logLevel")
         sb.appendLine()
         appendAndroidTunBlock(sb)
         sb.appendLine()
@@ -136,6 +137,7 @@ object ConfigSynthesizer {
         val sections = splitTopLevelSections(subscription.rawYaml)
         val sb = StringBuilder()
 
+        val logLevel = if (state.debugLogEnabled) "debug" else "info"
         // Core header defaults if not present in subscription
         if (!sections.containsKey("mixed-port") && !sections.containsKey("port")) {
             sb.appendLine("mixed-port: 7890")
@@ -143,9 +145,7 @@ object ConfigSynthesizer {
         if (!sections.containsKey("mode")) {
             sb.appendLine("mode: rule")
         }
-        if (!sections.containsKey("log-level")) {
-            sb.appendLine("log-level: info")
-        }
+        sb.appendLine("log-level: $logLevel")
 
         // Always enforce Android-safe TUN configuration
         appendAndroidTunBlock(sb)
@@ -169,8 +169,8 @@ object ConfigSynthesizer {
 
         for ((key, rawBlock) in sections) {
             when (key) {
-                "tun", "external-controller", "external-ui" -> {
-                    // Replaced by Android-managed TUN / JNI control
+                "tun", "external-controller", "external-ui", "log-level" -> {
+                    // Replaced by Android-managed TUN / JNI control / log level
                     continue
                 }
                 "proxies" -> {
