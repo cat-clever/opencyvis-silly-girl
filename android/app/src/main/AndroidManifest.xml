@@ -335,6 +335,13 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".proxy.SubscriptionManageActivity"
+            android:exported="false"
+            android:label="@string/proxy_sub_manage_title"
+            android:theme="@style/Theme.SillyGirl.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ui.SoulSettingsActivity"
             android:exported="false"
             android:label="@string/soul_settings_title"

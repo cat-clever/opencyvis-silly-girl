@@ -11,12 +11,19 @@ import java.io.File
 data class ActiveSelectionState(
     val selectedOpenVpnId: String? = null,
     val selectedProxyId: String? = null,
+    /** Selected full Clash/mihomo subscription profile (mutually exclusive with selectedProxyId). */
+    val selectedSubscriptionId: String? = null,
     val routingMode: RoutingMode = RoutingMode.PARALLEL,
     val internalCidrs: List<String> = DEFAULT_INTERNAL_CIDRS,
     val internalDomains: List<String> = emptyList(),
+    /** User-defined mihomo rules prepended before subscription / default rules. */
+    val customRules: List<String> = emptyList(),
     val bypassCn: Boolean = true,
     val openVpnGlobalWhenSolo: Boolean = false,
 ) {
+    val hasAnyProxyTrack: Boolean
+        get() = !selectedProxyId.isNullOrBlank() || !selectedSubscriptionId.isNullOrBlank()
+
     companion object {
         val DEFAULT_INTERNAL_CIDRS = listOf(
             "10.0.0.0/8",
@@ -54,9 +61,30 @@ class ProxyPreferences(context: Context) {
         return next
     }
 
-    fun setSelectedOpenVpnId(id: String?) = update { it.copy(selectedOpenVpnId = id?.takeIf { s -> s.isNotBlank() }) }
+    fun setSelectedOpenVpnId(id: String?) =
+        update { it.copy(selectedOpenVpnId = id?.takeIf { s -> s.isNotBlank() }) }
 
-    fun setSelectedProxyId(id: String?) = update { it.copy(selectedProxyId = id?.takeIf { s -> s.isNotBlank() }) }
+    /** Selecting a single proxy node clears any active subscription profile. */
+    fun setSelectedProxyId(id: String?) = update {
+        val clean = id?.takeIf { s -> s.isNotBlank() }
+        it.copy(
+            selectedProxyId = clean,
+            selectedSubscriptionId = if (clean != null) null else it.selectedSubscriptionId,
+        )
+    }
+
+    /** Selecting a full subscription profile clears any active single proxy node. */
+    fun setSelectedSubscriptionId(id: String?) = update {
+        val clean = id?.takeIf { s -> s.isNotBlank() }
+        it.copy(
+            selectedSubscriptionId = clean,
+            selectedProxyId = if (clean != null) null else it.selectedProxyId,
+        )
+    }
+
+    fun clearProxyTrack() = update {
+        it.copy(selectedProxyId = null, selectedSubscriptionId = null)
+    }
 
     fun setRoutingMode(mode: RoutingMode) = update { it.copy(routingMode = mode) }
 
@@ -68,6 +96,15 @@ class ProxyPreferences(context: Context) {
         it.copy(
             internalCidrs = cidrs.map { c -> c.trim() }.filter { c -> c.isNotEmpty() }.distinct(),
             internalDomains = domains.map { d -> d.trim().removePrefix(".") }.filter { d -> d.isNotEmpty() }.distinct(),
+        )
+    }
+
+    fun setCustomRules(rules: List<String>) = update {
+        it.copy(
+            customRules = rules
+                .map { r -> r.trim().removePrefix("- ").trim() }
+                .filter { r -> r.isNotEmpty() && !r.startsWith("#") }
+                .distinct(),
         )
     }
 
@@ -88,12 +125,20 @@ class ProxyPreferences(context: Context) {
             } else {
                 emptyList()
             }
+            val customRules = if (json.has("customRules")) {
+                val arr = json.getJSONArray("customRules")
+                List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+            } else {
+                emptyList()
+            }
             ActiveSelectionState(
                 selectedOpenVpnId = json.optString("selectedOpenVpnId", "").ifBlank { null },
                 selectedProxyId = json.optString("selectedProxyId", "").ifBlank { null },
+                selectedSubscriptionId = json.optString("selectedSubscriptionId", "").ifBlank { null },
                 routingMode = RoutingMode.fromStorage(json.optString("routingMode", "")),
                 internalCidrs = cidrs,
                 internalDomains = domains,
+                customRules = customRules,
                 bypassCn = json.optBoolean("bypassCn", true),
                 openVpnGlobalWhenSolo = json.optBoolean("openVpnGlobalWhenSolo", false),
             )
@@ -106,9 +151,11 @@ class ProxyPreferences(context: Context) {
         val json = JSONObject().apply {
             put("selectedOpenVpnId", value.selectedOpenVpnId ?: "")
             put("selectedProxyId", value.selectedProxyId ?: "")
+            put("selectedSubscriptionId", value.selectedSubscriptionId ?: "")
             put("routingMode", value.routingMode.storageValue)
             put("internalCidrs", JSONArray(value.internalCidrs))
             put("internalDomains", JSONArray(value.internalDomains))
+            put("customRules", JSONArray(value.customRules))
             put("bypassCn", value.bypassCn)
             put("openVpnGlobalWhenSolo", value.openVpnGlobalWhenSolo)
         }

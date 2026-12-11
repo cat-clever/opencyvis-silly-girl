@@ -42,6 +42,9 @@ class DualProxyVpnService : VpnService() {
         const val ACTION_START = "ai.sillygirl.proxy.ACTION_START"
         const val ACTION_RELOAD = "ai.sillygirl.proxy.ACTION_RELOAD"
         const val ACTION_STOP = "ai.sillygirl.proxy.ACTION_STOP"
+        const val ACTION_SELECT_GROUP = "ai.sillygirl.proxy.ACTION_SELECT_GROUP"
+        const val EXTRA_GROUP_NAME = "group_name"
+        const val EXTRA_PROXY_NAME = "proxy_name"
 
         fun start(context: Context) {
             val intent = Intent(context, DualProxyVpnService::class.java).setAction(ACTION_START)
@@ -50,6 +53,14 @@ class DualProxyVpnService : VpnService() {
 
         fun reload(context: Context) {
             val intent = Intent(context, DualProxyVpnService::class.java).setAction(ACTION_RELOAD)
+            context.startService(intent)
+        }
+
+        fun selectProxyGroup(context: Context, groupName: String, proxyName: String) {
+            val intent = Intent(context, DualProxyVpnService::class.java)
+                .setAction(ACTION_SELECT_GROUP)
+                .putExtra(EXTRA_GROUP_NAME, groupName)
+                .putExtra(EXTRA_PROXY_NAME, proxyName)
             context.startService(intent)
         }
 
@@ -91,6 +102,24 @@ class DualProxyVpnService : VpnService() {
                 }
                 return START_STICKY
             }
+            ACTION_SELECT_GROUP -> {
+                val g = intent.getStringExtra(EXTRA_GROUP_NAME).orEmpty()
+                val p = intent.getStringExtra(EXTRA_PROXY_NAME).orEmpty()
+                if (isConnected && g.isNotBlank() && p.isNotBlank()) {
+                    serviceScope.launch {
+                        val err = MihomoNative.selectProxyGroup(g, p)
+                        val groupsJson = MihomoNative.getProxyGroupsJson()
+                        VpnStatusStore.write(
+                            this@DualProxyVpnService,
+                            VpnStatusStore.read(this@DualProxyVpnService).copy(
+                                errorMessage = err,
+                                proxyGroupsJson = groupsJson,
+                            )
+                        )
+                    }
+                }
+                return START_STICKY
+            }
             ACTION_START, null -> {
                 promoteForeground(getString(R.string.proxy_notif_connecting))
                 serviceScope.launch { startVpn() }
@@ -117,9 +146,10 @@ class DualProxyVpnService : VpnService() {
         val selection = repo.preferences.current()
         val openVpn = repo.getSelectedOpenVpnDecrypted()
         val proxy = repo.getSelectedProxy()
+        val subscription = repo.getSelectedSubscription()
 
         currentOpenVpnName = openVpn?.name
-        currentProxyName = proxy?.name
+        currentProxyName = subscription?.name ?: proxy?.name
 
         VpnStatusStore.write(
             this,
@@ -130,7 +160,7 @@ class DualProxyVpnService : VpnService() {
             )
         )
 
-        val yamlResult = ConfigSynthesizer.synthesize(openVpn, proxy, selection)
+        val yamlResult = ConfigSynthesizer.synthesize(openVpn, proxy, selection, subscription)
         val yaml = yamlResult.getOrElse { err ->
             failAndStop(err.message ?: getString(R.string.proxy_error_no_profile))
             return
@@ -189,6 +219,7 @@ class DualProxyVpnService : VpnService() {
                 state = VpnConnectionState.CONNECTED,
                 activeOpenVpnName = currentOpenVpnName,
                 activeProxyName = currentProxyName,
+                proxyGroupsJson = MihomoNative.getProxyGroupsJson(),
             )
         )
         Log.i(TAG, "Dual-protocol VPN started ($subtitle)")
@@ -199,8 +230,9 @@ class DualProxyVpnService : VpnService() {
         val selection = repo.preferences.current()
         val openVpn = repo.getSelectedOpenVpnDecrypted()
         val proxy = repo.getSelectedProxy()
+        val subscription = repo.getSelectedSubscription()
 
-        val yamlResult = ConfigSynthesizer.synthesize(openVpn, proxy, selection)
+        val yamlResult = ConfigSynthesizer.synthesize(openVpn, proxy, selection, subscription)
         val yaml = yamlResult.getOrElse { err ->
             Log.w(TAG, "Reload skipped due to invalid config: ${err.message}")
             VpnStatusStore.write(
@@ -224,7 +256,7 @@ class DualProxyVpnService : VpnService() {
         }
 
         currentOpenVpnName = openVpn?.name
-        currentProxyName = proxy?.name
+        currentProxyName = subscription?.name ?: proxy?.name
         val subtitle = buildActiveSummary(currentOpenVpnName, currentProxyName)
         promoteForeground(subtitle)
         VpnStatusStore.write(
@@ -234,6 +266,7 @@ class DualProxyVpnService : VpnService() {
                 errorMessage = null,
                 activeOpenVpnName = currentOpenVpnName,
                 activeProxyName = currentProxyName,
+                proxyGroupsJson = MihomoNative.getProxyGroupsJson(),
             )
         )
         Log.i(TAG, "Hot-reloaded mihomo config ($subtitle)")
@@ -290,6 +323,7 @@ class DualProxyVpnService : VpnService() {
                 delay(1500)
                 if (!isConnected) break
                 val stats = MihomoNative.getTrafficStats()
+                val groupsJson = MihomoNative.getProxyGroupsJson()
                 VpnStatusStore.write(
                     this@DualProxyVpnService,
                     VpnRuntimeStatus(
@@ -300,6 +334,7 @@ class DualProxyVpnService : VpnService() {
                         downloadSpeedBytes = stats.downloadSpeedBytes,
                         uploadTotalBytes = stats.uploadTotalBytes,
                         downloadTotalBytes = stats.downloadTotalBytes,
+                        proxyGroupsJson = groupsJson,
                     )
                 )
             }

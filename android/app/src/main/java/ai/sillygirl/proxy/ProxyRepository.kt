@@ -4,17 +4,19 @@ import android.content.Context
 import ai.sillygirl.db.AppDatabase
 import ai.sillygirl.db.OpenVpnProfileEntity
 import ai.sillygirl.db.ProxyProfileEntity
+import ai.sillygirl.db.ProxySubscriptionEntity
 import kotlinx.coroutines.flow.Flow
 
 /**
  * Unified repository for the independent OpenVPN profile pool, Proxy node pool,
- * and active selection / routing state.
+ * full Clash/mihomo Subscription profiles, and active selection / routing state.
  */
 class ProxyRepository(context: Context) {
 
     private val db = AppDatabase.getInstance(context.applicationContext)
     private val openVpnDao = db.openVpnProfileDao()
     private val proxyDao = db.proxyProfileDao()
+    private val subscriptionDao = db.proxySubscriptionDao()
     val preferences = ProxyPreferences(context.applicationContext)
 
     // --- OpenVPN Profiles ---
@@ -45,7 +47,7 @@ class ProxyRepository(context: Context) {
         }
     }
 
-    // --- Proxy Profiles ---
+    // --- Single Proxy Nodes ---
 
     fun observeProxyProfiles(): Flow<List<ProxyProfileEntity>> = proxyDao.observeAll()
 
@@ -70,6 +72,25 @@ class ProxyRepository(context: Context) {
         }
     }
 
+    // --- Full Mihomo Subscription Profiles (with proxy-groups & rules) ---
+
+    fun observeSubscriptions(): Flow<List<ProxySubscriptionEntity>> = subscriptionDao.observeAll()
+
+    suspend fun getAllSubscriptions(): List<ProxySubscriptionEntity> = subscriptionDao.getAll()
+
+    suspend fun getSubscription(id: String): ProxySubscriptionEntity? = subscriptionDao.getById(id)
+
+    suspend fun saveSubscription(subscription: ProxySubscriptionEntity) {
+        subscriptionDao.upsert(subscription.copy(lastUpdatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun deleteSubscription(id: String) {
+        subscriptionDao.deleteById(id)
+        if (preferences.current().selectedSubscriptionId == id) {
+            preferences.setSelectedSubscriptionId(null)
+        }
+    }
+
     // --- Active Selection ---
 
     suspend fun getSelectedOpenVpnDecrypted(): OpenVpnProfileEntity? {
@@ -80,5 +101,10 @@ class ProxyRepository(context: Context) {
     suspend fun getSelectedProxy(): ProxyProfileEntity? {
         val id = preferences.current().selectedProxyId ?: return null
         return getProxyProfile(id)
+    }
+
+    suspend fun getSelectedSubscription(): ProxySubscriptionEntity? {
+        val id = preferences.current().selectedSubscriptionId ?: return null
+        return getSubscription(id)
     }
 }

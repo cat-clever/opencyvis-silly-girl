@@ -24,6 +24,7 @@ import ai.sillygirl.BaseActivity
 import ai.sillygirl.R
 import ai.sillygirl.db.OpenVpnProfileEntity
 import ai.sillygirl.db.ProxyProfileEntity
+import ai.sillygirl.db.ProxySubscriptionEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,14 +49,18 @@ class ProxyDashboardActivity : BaseActivity() {
     private lateinit var selectedOpenVpnSub: TextView
     private lateinit var selectedProxyText: TextView
     private lateinit var selectedProxySub: TextView
+    private lateinit var proxyGroupsCard: View
+    private lateinit var proxyGroupsSummary: TextView
 
     private lateinit var routingModeText: TextView
     private lateinit var internalRulesSummary: TextView
+    private lateinit var customRulesSummary: TextView
     private lateinit var bypassCnSwitch: SwitchMaterial
     private lateinit var ovpnGlobalSoloSwitch: SwitchMaterial
 
     private var openVpnProfiles: List<OpenVpnProfileEntity> = emptyList()
     private var proxyProfiles: List<ProxyProfileEntity> = emptyList()
+    private var subscriptions: List<ProxySubscriptionEntity> = emptyList()
     private var currentStatus: VpnRuntimeStatus = VpnRuntimeStatus()
     private var suppressingSwitchEvents = false
 
@@ -93,9 +98,12 @@ class ProxyDashboardActivity : BaseActivity() {
         selectedOpenVpnSub = findViewById(R.id.text_selected_openvpn_sub)
         selectedProxyText = findViewById(R.id.text_selected_proxy)
         selectedProxySub = findViewById(R.id.text_selected_proxy_sub)
+        proxyGroupsCard = findViewById(R.id.card_proxy_groups)
+        proxyGroupsSummary = findViewById(R.id.text_proxy_groups_summary)
 
         routingModeText = findViewById(R.id.text_routing_mode_value)
         internalRulesSummary = findViewById(R.id.text_internal_rules_summary)
+        customRulesSummary = findViewById(R.id.text_custom_rules_summary)
         bypassCnSwitch = findViewById(R.id.switch_bypass_cn)
         ovpnGlobalSoloSwitch = findViewById(R.id.switch_ovpn_global_solo)
 
@@ -109,12 +117,17 @@ class ProxyDashboardActivity : BaseActivity() {
         }
 
         findViewById<View>(R.id.card_proxy_track).setOnClickListener { showProxyQuickPicker() }
+        findViewById<View>(R.id.btn_manage_subscriptions).setOnClickListener {
+            startActivity(Intent(this, SubscriptionManageActivity::class.java))
+        }
         findViewById<View>(R.id.btn_manage_proxy).setOnClickListener {
             startActivity(Intent(this, ProxyManageActivity::class.java))
         }
+        proxyGroupsCard.setOnClickListener { showLiveProxyGroupPicker() }
 
         findViewById<View>(R.id.row_routing_mode).setOnClickListener { showRoutingModePicker() }
         findViewById<View>(R.id.row_internal_rules).setOnClickListener { showInternalRulesEditor() }
+        findViewById<View>(R.id.row_custom_rules).setOnClickListener { showCustomRulesEditor() }
 
         findViewById<View>(R.id.row_bypass_cn).setOnClickListener { bypassCnSwitch.toggle() }
         bypassCnSwitch.setOnCheckedChangeListener { _, isChecked ->
@@ -156,11 +169,16 @@ class ProxyDashboardActivity : BaseActivity() {
     private fun refreshAll() {
         refreshVpnStatus()
         lifecycleScope.launch {
-            val (ovpns, proxies) = withContext(Dispatchers.IO) {
-                repository.getAllOpenVpnProfiles() to repository.getAllProxyProfiles()
+            val (ovpns, proxies, subs) = withContext(Dispatchers.IO) {
+                Triple(
+                    repository.getAllOpenVpnProfiles(),
+                    repository.getAllProxyProfiles(),
+                    repository.getAllSubscriptions(),
+                )
             }
             openVpnProfiles = ovpns
             proxyProfiles = proxies
+            subscriptions = subs
             bindSelectionAndRouting()
         }
     }
@@ -219,6 +237,14 @@ class ProxyDashboardActivity : BaseActivity() {
 
         speedUpText.text = "↑ ${VpnStatusStore.formatSpeed(status.uploadSpeedBytes)} (${VpnStatusStore.formatBytes(status.uploadTotalBytes)})"
         speedDownText.text = "↓ ${VpnStatusStore.formatSpeed(status.downloadSpeedBytes)} (${VpnStatusStore.formatBytes(status.downloadTotalBytes)})"
+
+        val groups = if (status.state == VpnConnectionState.CONNECTED) status.parseProxyGroups() else emptyList()
+        if (groups.isNotEmpty()) {
+            proxyGroupsCard.visibility = View.VISIBLE
+            proxyGroupsSummary.text = getString(R.string.proxy_groups_summary, groups.size)
+        } else {
+            proxyGroupsCard.visibility = View.GONE
+        }
     }
 
     private fun bindSelectionAndRouting() {
@@ -233,13 +259,21 @@ class ProxyDashboardActivity : BaseActivity() {
             selectedOpenVpnSub.text = getString(R.string.proxy_track_tap_to_switch)
         }
 
+        val activeSub = subscriptions.firstOrNull { it.id == sel.selectedSubscriptionId }
         val activeProxy = proxyProfiles.firstOrNull { it.id == sel.selectedProxyId }
-        if (activeProxy != null) {
-            selectedProxyText.text = activeProxy.name
-            selectedProxySub.text = "${activeProxy.type.uppercase()} · ${activeProxy.server}:${activeProxy.port}"
-        } else {
-            selectedProxyText.text = getString(R.string.proxy_track_disabled)
-            selectedProxySub.text = getString(R.string.proxy_track_tap_to_switch)
+        when {
+            activeSub != null -> {
+                selectedProxyText.text = "[订阅] ${activeSub.name}"
+                selectedProxySub.text = "${activeSub.nodeCount} 节点 · ${activeSub.groupCount} 策略组 · ${activeSub.ruleCount} 规则"
+            }
+            activeProxy != null -> {
+                selectedProxyText.text = activeProxy.name
+                selectedProxySub.text = "${activeProxy.type.uppercase()} · ${activeProxy.server}:${activeProxy.port}"
+            }
+            else -> {
+                selectedProxyText.text = getString(R.string.proxy_track_disabled)
+                selectedProxySub.text = getString(R.string.proxy_track_tap_to_switch)
+            }
         }
 
         routingModeText.text = routingModeLabel(sel.routingMode)
@@ -247,6 +281,10 @@ class ProxyDashboardActivity : BaseActivity() {
             R.string.proxy_internal_rules_summary,
             sel.internalCidrs.size,
             sel.internalDomains.size,
+        )
+        customRulesSummary.text = getString(
+            R.string.proxy_custom_rules_summary,
+            sel.customRules.size,
         )
 
         suppressingSwitchEvents = true
@@ -268,7 +306,8 @@ class ProxyDashboardActivity : BaseActivity() {
                 val sel = repository.preferences.current()
                 val ovpn = repository.getSelectedOpenVpnDecrypted()
                 val proxy = repository.getSelectedProxy()
-                ConfigSynthesizer.synthesize(ovpn, proxy, sel).exceptionOrNull()?.message
+                val sub = repository.getSelectedSubscription()
+                ConfigSynthesizer.synthesize(ovpn, proxy, sel, sub).exceptionOrNull()?.message
             }
             if (validationError != null) {
                 toast(validationError)
@@ -311,24 +350,82 @@ class ProxyDashboardActivity : BaseActivity() {
 
     private fun showProxyQuickPicker() {
         val items = mutableListOf(getString(R.string.proxy_select_disable))
-        proxyProfiles.forEach { p ->
-            items += "${p.name} [${p.type.uppercase()}]"
+        val actions = mutableListOf<() -> Unit>({ repository.preferences.clearProxyTrack() })
+
+        val sel = repository.preferences.current()
+        var checkedIdx = 0
+
+        subscriptions.forEach { s ->
+            val idx = items.size
+            items += "[订阅] ${s.name} (${s.nodeCount} 节点 / ${s.ruleCount} 规则)"
+            actions += { repository.preferences.setSelectedSubscriptionId(s.id) }
+            if (sel.selectedSubscriptionId == s.id) checkedIdx = idx
         }
-        val currentId = repository.preferences.current().selectedProxyId
-        val checkedIdx = if (currentId == null) 0
-        else (proxyProfiles.indexOfFirst { it.id == currentId } + 1).coerceAtLeast(0)
+        proxyProfiles.forEach { p ->
+            val idx = items.size
+            items += "[${p.type.uppercase()}] ${p.name}"
+            actions += { repository.preferences.setSelectedProxyId(p.id) }
+            if (sel.selectedProxyId == p.id) checkedIdx = idx
+        }
 
         AlertDialog.Builder(this)
             .setTitle(R.string.proxy_track_proxy_title)
             .setSingleChoiceItems(items.toTypedArray(), checkedIdx) { dialog, which ->
-                val newId = if (which == 0) null else proxyProfiles[which - 1].id
-                repository.preferences.setSelectedProxyId(newId)
+                actions[which]()
                 bindSelectionAndRouting()
                 triggerHotReloadIfConnected()
                 dialog.dismiss()
             }
-            .setNeutralButton(R.string.proxy_action_manage) { _, _ ->
-                startActivity(Intent(this, ProxyManageActivity::class.java))
+            .setNeutralButton(R.string.proxy_sub_manage_title) { _, _ ->
+                startActivity(Intent(this, SubscriptionManageActivity::class.java))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showLiveProxyGroupPicker() {
+        val groups = currentStatus.parseProxyGroups()
+        if (groups.isEmpty()) return
+        val labels = groups.map { "${it.name}  →  ${it.now}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.proxy_groups_title)
+            .setItems(labels) { _, which ->
+                val group = groups[which]
+                val nodeNames = group.all.toTypedArray()
+                val curIdx = group.all.indexOf(group.now).coerceAtLeast(0)
+                AlertDialog.Builder(this)
+                    .setTitle(group.name)
+                    .setSingleChoiceItems(nodeNames, curIdx) { d, nodeIdx ->
+                        val chosen = nodeNames[nodeIdx]
+                        DualProxyVpnService.selectProxyGroup(this, group.name, chosen)
+                        toast(getString(R.string.proxy_groups_switched, group.name, chosen))
+                        d.dismiss()
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showCustomRulesEditor() {
+        val sel = repository.preferences.current()
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val input = EditText(this).apply {
+            hint = getString(R.string.proxy_custom_rules_hint)
+            minLines = 6
+            maxLines = 14
+            setPadding(pad, pad, pad, pad)
+            setText(sel.customRules.joinToString("\n"))
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.proxy_custom_rules_edit_title)
+            .setView(ScrollView(this).apply { addView(input) })
+            .setPositiveButton(R.string.proxy_action_save) { _, _ ->
+                val rules = input.text.toString().lines()
+                repository.preferences.setCustomRules(rules)
+                bindSelectionAndRouting()
+                triggerHotReloadIfConnected()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -401,7 +498,8 @@ class ProxyDashboardActivity : BaseActivity() {
                 val sel = repository.preferences.current()
                 val ovpn = repository.getSelectedOpenVpnDecrypted()
                 val proxy = repository.getSelectedProxy()
-                ConfigSynthesizer.synthesize(ovpn, proxy, sel)
+                val sub = repository.getSelectedSubscription()
+                ConfigSynthesizer.synthesize(ovpn, proxy, sel, sub)
             }
             result.onFailure { err ->
                 toast(err.message ?: getString(R.string.proxy_error_no_profile))
@@ -431,7 +529,7 @@ class ProxyDashboardActivity : BaseActivity() {
     private fun triggerHotReloadIfConnected() {
         if (currentStatus.state != VpnConnectionState.CONNECTED) return
         val sel = repository.preferences.current()
-        if (sel.selectedOpenVpnId == null && sel.selectedProxyId == null) {
+        if (sel.selectedOpenVpnId == null && !sel.hasAnyProxyTrack) {
             DualProxyVpnService.stop(this)
             return
         }

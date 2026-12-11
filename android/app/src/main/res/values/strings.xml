@@ -1748,4 +1748,28 @@
     <string name="proxy_exported_toast">Exported successfully</string>
     <string name="proxy_imported_count">Imported %1$d item(s)</string>
     <string name="proxy_delete_confirm">Delete \"%1$s\"?</string>
+
+    <string name="proxy_sub_manage_title">Subscriptions &amp; Full YAML</string>
+    <string name="proxy_sub_btn">Subs</string>
+    <string name="proxy_nodes_btn">Nodes</string>
+    <string name="proxy_sub_empty">No subscription profiles yet.\nTap + to add a Clash/mihomo subscription URL or import a complete YAML config with proxy-groups and rules.</string>
+    <string name="proxy_sub_add_url">Add Subscription URL</string>
+    <string name="proxy_sub_import_file">Import Full YAML File</string>
+    <string name="proxy_sub_import_paste">Paste Full YAML Config</string>
+    <string name="proxy_sub_name_hint">Profile name (optional)</string>
+    <string name="proxy_sub_url_hint">Subscription URL (https://...)</string>
+    <string name="proxy_sub_updating">Fetching subscription…</string>
+    <string name="proxy_sub_updated_toast">Updated: %1$d nodes, %2$d rules</string>
+    <string name="proxy_sub_update_now">Update Subscription</string>
+    <string name="proxy_sub_edit">Edit URL &amp; Name</string>
+    <string name="proxy_sub_export_yaml">Export Raw YAML</string>
+
+    <string name="proxy_custom_rules_title">Custom Mihomo Rules</string>
+    <string name="proxy_custom_rules_summary">%1$d custom rule(s) (prepended before subscription/default rules)</string>
+    <string name="proxy_custom_rules_edit_title">Edit Custom Rules</string>
+    <string name="proxy_custom_rules_hint">One mihomo rule per line, e.g.:\nDOMAIN-SUFFIX,openai.com,ACTIVE_PROXY\nIP-CIDR,1.2.3.4/32,DIRECT,no-resolve</string>
+
+    <string name="proxy_groups_title">Live Strategy Groups</string>
+    <string name="proxy_groups_summary">%1$d selectable group(s) · Tap to switch node</string>
+    <string name="proxy_groups_switched">Switched %1$s → %2$s</string>
 </resources>

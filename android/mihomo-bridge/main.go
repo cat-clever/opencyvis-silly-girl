@@ -12,13 +12,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"sync"
 	"syscall"
 	"unsafe"
 
+	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
@@ -153,6 +156,65 @@ func GetTrafficStats() *C.char {
 //export GetCoreVersion
 func GetCoreVersion() *C.char {
 	return C.CString(constant.Version)
+}
+
+type proxyGroupInfo struct {
+	Name string   `json:"name"`
+	Type string   `json:"type"`
+	Now  string   `json:"now"`
+	All  []string `json:"all"`
+}
+
+//export GetProxyGroups
+func GetProxyGroups() *C.char {
+	proxies := tunnel.Proxies()
+	groups := make([]proxyGroupInfo, 0)
+	for name, proxy := range proxies {
+		if name == "GLOBAL" {
+			continue
+		}
+		if sel, ok := proxy.Adapter().(*outboundgroup.Selector); ok {
+			allProxies := sel.GetProxies(false)
+			allNames := make([]string, 0, len(allProxies))
+			for _, p := range allProxies {
+				allNames = append(allNames, p.Name())
+			}
+			groups = append(groups, proxyGroupInfo{
+				Name: name,
+				Type: "Selector",
+				Now:  sel.Now(),
+				All:  allNames,
+			})
+		}
+	}
+	sort.Slice(groups, func(i, j int) bool {
+		return groups[i].Name < groups[j].Name
+	})
+	bytes, err := json.Marshal(groups)
+	if err != nil {
+		return C.CString("[]")
+	}
+	return C.CString(string(bytes))
+}
+
+//export SelectProxyGroup
+func SelectProxyGroup(groupName *C.char, proxyName *C.char) *C.char {
+	gName := C.GoString(groupName)
+	pName := C.GoString(proxyName)
+
+	proxies := tunnel.Proxies()
+	proxy, ok := proxies[gName]
+	if !ok {
+		return C.CString(fmt.Sprintf("proxy group not found: %s", gName))
+	}
+	sel, ok := proxy.Adapter().(*outboundgroup.Selector)
+	if !ok {
+		return C.CString(fmt.Sprintf("proxy group is not selectable: %s", gName))
+	}
+	if err := sel.Set(pName); err != nil {
+		return C.CString(err.Error())
+	}
+	return nil
 }
 
 //export FreeCString

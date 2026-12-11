@@ -1704,4 +1704,28 @@
     <string name="proxy_exported_toast">导出成功</string>
     <string name="proxy_imported_count">成功导入 %1$d 条配置</string>
     <string name="proxy_delete_confirm">确定删除「%1$s」吗？</string>
+
+    <string name="proxy_sub_manage_title">订阅与完整 YAML 配置</string>
+    <string name="proxy_sub_btn">订阅</string>
+    <string name="proxy_nodes_btn">节点</string>
+    <string name="proxy_sub_empty">暂无订阅配置文件。\n点击右上角 + 添加 Clash/mihomo 订阅链接，或导入包含 proxy-groups 与 rules 的完整 YAML 配置。</string>
+    <string name="proxy_sub_add_url">添加订阅链接（URL）</string>
+    <string name="proxy_sub_import_file">导入完整 YAML 文件</string>
+    <string name="proxy_sub_import_paste">粘贴完整 YAML 配置</string>
+    <string name="proxy_sub_name_hint">配置名称（可选）</string>
+    <string name="proxy_sub_url_hint">订阅链接（https://...）</string>
+    <string name="proxy_sub_updating">正在拉取订阅配置…</string>
+    <string name="proxy_sub_updated_toast">更新成功：%1$d 个节点，%2$d 条规则</string>
+    <string name="proxy_sub_update_now">立即更新订阅</string>
+    <string name="proxy_sub_edit">编辑名称与链接</string>
+    <string name="proxy_sub_export_yaml">导出原始 YAML</string>
+
+    <string name="proxy_custom_rules_title">自定义分流规则（mihomo rules）</string>
+    <string name="proxy_custom_rules_summary">已配置 %1$d 条自定义规则（优先于订阅/默认规则）</string>
+    <string name="proxy_custom_rules_edit_title">编辑自定义分流规则</string>
+    <string name="proxy_custom_rules_hint">每行一条标准 mihomo 规则，例如：\nDOMAIN-SUFFIX,openai.com,ACTIVE_PROXY\nIP-CIDR,1.2.3.4/32,DIRECT,no-resolve</string>
+
+    <string name="proxy_groups_title">策略组节点切换</string>
+    <string name="proxy_groups_summary">%1$d 个可切换策略组 · 点击实时切换节点</string>
+    <string name="proxy_groups_switched">已切换 %1$s → %2$s</string>
 </resources>

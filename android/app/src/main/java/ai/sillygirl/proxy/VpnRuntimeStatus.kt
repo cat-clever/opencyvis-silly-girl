@@ -18,6 +18,12 @@ enum class VpnConnectionState(val value: String) {
     }
 }
 
+data class ProxyGroupSnapshot(
+    val name: String,
+    val now: String,
+    val all: List<String>,
+)
+
 data class VpnRuntimeStatus(
     val state: VpnConnectionState = VpnConnectionState.DISCONNECTED,
     val errorMessage: String? = null,
@@ -27,8 +33,29 @@ data class VpnRuntimeStatus(
     val downloadSpeedBytes: Long = 0L,
     val uploadTotalBytes: Long = 0L,
     val downloadTotalBytes: Long = 0L,
+    val proxyGroupsJson: String = "[]",
     val updatedAt: Long = 0L,
-)
+) {
+    fun parseProxyGroups(): List<ProxyGroupSnapshot> = try {
+        val arr = org.json.JSONArray(proxyGroupsJson)
+        List(arr.length()) { idx ->
+            val obj = arr.getJSONObject(idx)
+            val allArr = obj.optJSONArray("all")
+            val all = if (allArr != null) {
+                List(allArr.length()) { j -> allArr.optString(j) }.filter { it.isNotBlank() }
+            } else {
+                emptyList()
+            }
+            ProxyGroupSnapshot(
+                name = obj.optString("name"),
+                now = obj.optString("now"),
+                all = all,
+            )
+        }.filter { it.name.isNotBlank() }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
 
 /**
  * Cross-process status bridge between the `:core` VpnService process and the main UI process.
@@ -49,6 +76,7 @@ object VpnStatusStore {
             put("downloadSpeedBytes", status.downloadSpeedBytes)
             put("uploadTotalBytes", status.uploadTotalBytes)
             put("downloadTotalBytes", status.downloadTotalBytes)
+            put("proxyGroupsJson", status.proxyGroupsJson)
             put("updatedAt", System.currentTimeMillis())
         }
         val target = statusFile(context)
@@ -78,6 +106,7 @@ object VpnStatusStore {
                 downloadSpeedBytes = json.optLong("downloadSpeedBytes", 0L),
                 uploadTotalBytes = json.optLong("uploadTotalBytes", 0L),
                 downloadTotalBytes = json.optLong("downloadTotalBytes", 0L),
+                proxyGroupsJson = json.optString("proxyGroupsJson", "[]").ifBlank { "[]" },
                 updatedAt = json.optLong("updatedAt", 0L),
             )
         } catch (_: Exception) {

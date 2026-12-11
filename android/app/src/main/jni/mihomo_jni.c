@@ -19,6 +19,8 @@ typedef void (*stop_core_fn)(void);
 typedef void (*notify_network_changed_fn)(void);
 typedef char* (*get_traffic_stats_fn)(void);
 typedef char* (*get_core_version_fn)(void);
+typedef char* (*get_proxy_groups_fn)(void);
+typedef char* (*select_proxy_group_fn)(const char* groupName, const char* proxyName);
 typedef void (*free_cstring_fn)(char* ptr);
 
 static pthread_mutex_t g_lib_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -30,6 +32,8 @@ static stop_core_fn g_stop_core = NULL;
 static notify_network_changed_fn g_notify_network_changed = NULL;
 static get_traffic_stats_fn g_get_traffic_stats = NULL;
 static get_core_version_fn g_get_core_version = NULL;
+static get_proxy_groups_fn g_get_proxy_groups = NULL;
+static select_proxy_group_fn g_select_proxy_group = NULL;
 static free_cstring_fn g_free_cstring = NULL;
 
 static JavaVM* g_jvm = NULL;
@@ -52,6 +56,8 @@ static int ensure_library_loaded_locked(void) {
     g_notify_network_changed = (notify_network_changed_fn) dlsym(g_lib_handle, "NotifyNetworkChanged");
     g_get_traffic_stats = (get_traffic_stats_fn) dlsym(g_lib_handle, "GetTrafficStats");
     g_get_core_version = (get_core_version_fn) dlsym(g_lib_handle, "GetCoreVersion");
+    g_get_proxy_groups = (get_proxy_groups_fn) dlsym(g_lib_handle, "GetProxyGroups");
+    g_select_proxy_group = (select_proxy_group_fn) dlsym(g_lib_handle, "SelectProxyGroup");
     g_free_cstring = (free_cstring_fn) dlsym(g_lib_handle, "FreeCString");
 
     if (g_start_core == NULL || g_stop_core == NULL) {
@@ -275,5 +281,55 @@ Java_ai_sillygirl_proxy_MihomoNative_nativeGetTrafficStats(JNIEnv* env, jobject 
     }
     jstring result = (*env)->NewStringUTF(env, raw);
     release_go_string(raw);
+    return result;
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_sillygirl_proxy_MihomoNative_nativeGetProxyGroups(JNIEnv* env, jobject thiz) {
+    (void) thiz;
+    pthread_mutex_lock(&g_lib_mutex);
+    get_proxy_groups_fn fn = g_get_proxy_groups;
+    pthread_mutex_unlock(&g_lib_mutex);
+
+    if (fn == NULL) {
+        return (*env)->NewStringUTF(env, "[]");
+    }
+    char* raw = fn();
+    if (raw == NULL) {
+        return (*env)->NewStringUTF(env, "[]");
+    }
+    jstring result = (*env)->NewStringUTF(env, raw);
+    release_go_string(raw);
+    return result;
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_sillygirl_proxy_MihomoNative_nativeSelectProxyGroup(
+    JNIEnv* env,
+    jobject thiz,
+    jstring groupName,
+    jstring proxyName
+) {
+    (void) thiz;
+    pthread_mutex_lock(&g_lib_mutex);
+    select_proxy_group_fn fn = g_select_proxy_group;
+    pthread_mutex_unlock(&g_lib_mutex);
+
+    if (fn == NULL) {
+        return (*env)->NewStringUTF(env, "内核不支持策略组切换");
+    }
+    const char* c_group = (*env)->GetStringUTFChars(env, groupName, NULL);
+    const char* c_proxy = (*env)->GetStringUTFChars(env, proxyName, NULL);
+
+    char* err = fn(c_group, c_proxy);
+
+    (*env)->ReleaseStringUTFChars(env, groupName, c_group);
+    (*env)->ReleaseStringUTFChars(env, proxyName, c_proxy);
+
+    if (err == NULL) {
+        return NULL;
+    }
+    jstring result = (*env)->NewStringUTF(env, err);
+    release_go_string(err);
     return result;
 }

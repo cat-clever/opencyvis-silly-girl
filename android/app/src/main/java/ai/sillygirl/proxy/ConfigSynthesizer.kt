@@ -2,14 +2,15 @@ package ai.sillygirl.proxy
 
 import ai.sillygirl.db.OpenVpnProfileEntity
 import ai.sillygirl.db.ProxyProfileEntity
+import ai.sillygirl.db.ProxySubscriptionEntity
 
 /**
- * Dynamically synthesizes a mihomo `runtime_config.yaml` from the currently
- * selected [OpenVpnProfileEntity], [ProxyProfileEntity], and [ActiveSelectionState].
- *
- * Selected outbound nodes are normalized to fixed internal aliases
- * ([ALIAS_PROXY], [ALIAS_OPENVPN]) so routing rules and `dialer-proxy`
- * references never break on user-supplied special characters or duplicate names.
+ * Dynamically synthesizes a mihomo `runtime_config.yaml` from:
+ * - Optional [OpenVpnProfileEntity] (OpenVPN track)
+ * - Optional [ProxyProfileEntity] (single proxy node) OR [ProxySubscriptionEntity]
+ *   (full Clash/mihomo YAML profile with `proxies`, `proxy-groups`, `proxy-providers`,
+ *   `rule-providers`, and `rules`)
+ * - [ActiveSelectionState] (routing mode, internal CIDRs/domains, custom rules)
  */
 object ConfigSynthesizer {
 
@@ -20,9 +21,10 @@ object ConfigSynthesizer {
         openVpn: OpenVpnProfileEntity?,
         proxy: ProxyProfileEntity?,
         state: ActiveSelectionState,
+        subscription: ProxySubscriptionEntity? = null,
     ): Result<String> {
-        if (openVpn == null && proxy == null) {
-            return Result.failure(IllegalStateException("请至少选择一个 OpenVPN 或代理配置"))
+        if (openVpn == null && proxy == null && subscription == null) {
+            return Result.failure(IllegalStateException("请至少选择一个 OpenVPN、代理节点或订阅配置"))
         }
 
         if (openVpn != null) {
@@ -32,44 +34,26 @@ object ConfigSynthesizer {
             }
         }
 
+        if (subscription != null) {
+            return Result.success(synthesizeWithSubscription(openVpn, subscription, state))
+        }
+
+        return Result.success(synthesizeSimple(openVpn, proxy, state))
+    }
+
+    private fun synthesizeSimple(
+        openVpn: OpenVpnProfileEntity?,
+        proxy: ProxyProfileEntity?,
+        state: ActiveSelectionState,
+    ): String {
         val sb = StringBuilder()
         sb.appendLine("mixed-port: 7890")
         sb.appendLine("mode: rule")
         sb.appendLine("log-level: info")
         sb.appendLine()
-        sb.appendLine("tun:")
-        sb.appendLine("  enable: true")
-        sb.appendLine("  stack: mixed")
-        sb.appendLine("  dns-hijack:")
-        sb.appendLine("    - any:53")
-        sb.appendLine("  auto-route: false")
-        sb.appendLine("  auto-detect-interface: false")
+        appendAndroidTunBlock(sb)
         sb.appendLine()
-        sb.appendLine("dns:")
-        sb.appendLine("  enable: true")
-        sb.appendLine("  listen: 0.0.0.0:1053")
-        sb.appendLine("  enhanced-mode: fake-ip")
-        sb.appendLine("  nameserver:")
-        sb.appendLine("    - 223.5.5.5")
-        sb.appendLine("    - 119.29.29.29")
-
-        // Route internal domain DNS queries to OpenVPN custom DNS when provided
-        val customDnsList = openVpn?.customDns
-            ?.split(',', ';', ' ')
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() }
-            .orEmpty()
-        if (openVpn != null && customDnsList.isNotEmpty() && state.internalDomains.isNotEmpty()) {
-            sb.appendLine("  nameserver-policy:")
-            val dnsInline = "[${customDnsList.joinToString(", ")}]"
-            for (domain in state.internalDomains) {
-                val clean = domain.trim().removePrefix(".")
-                if (clean.isNotEmpty()) {
-                    sb.appendLine("    \"+.$clean\": $dnsInline")
-                }
-            }
-        }
-
+        appendDefaultDnsBlock(sb, openVpn, state)
         sb.appendLine()
         sb.appendLine("proxies:")
 
@@ -111,6 +95,7 @@ object ConfigSynthesizer {
         when {
             openVpn != null && proxy != null -> {
                 appendInternalOpenVpnRules(sb, state)
+                appendCustomRules(sb, state)
                 if (state.bypassCn) {
                     sb.appendLine("  - GEOIP,CN,DIRECT,no-resolve")
                 }
@@ -118,13 +103,16 @@ object ConfigSynthesizer {
             }
             openVpn != null -> {
                 if (state.openVpnGlobalWhenSolo) {
+                    appendCustomRules(sb, state)
                     sb.appendLine("  - MATCH,$ALIAS_OPENVPN")
                 } else {
                     appendInternalOpenVpnRules(sb, state)
+                    appendCustomRules(sb, state)
                     sb.appendLine("  - MATCH,DIRECT")
                 }
             }
             proxy != null -> {
+                appendCustomRules(sb, state)
                 if (state.bypassCn) {
                     sb.appendLine("  - GEOIP,CN,DIRECT,no-resolve")
                 }
@@ -132,7 +120,230 @@ object ConfigSynthesizer {
             }
         }
 
-        return Result.success(sb.toString())
+        return sb.toString()
+    }
+
+    /**
+     * Merges a full Clash/mihomo subscription YAML (`proxies`, `proxy-groups`,
+     * `proxy-providers`, `rule-providers`, `rules`, `dns`, etc.) with Android
+     * VpnService TUN settings, custom rules, and optional OpenVPN dual-tunnel.
+     */
+    private fun synthesizeWithSubscription(
+        openVpn: OpenVpnProfileEntity?,
+        subscription: ProxySubscriptionEntity,
+        state: ActiveSelectionState,
+    ): String {
+        val sections = splitTopLevelSections(subscription.rawYaml)
+        val sb = StringBuilder()
+
+        // Core header defaults if not present in subscription
+        if (!sections.containsKey("mixed-port") && !sections.containsKey("port")) {
+            sb.appendLine("mixed-port: 7890")
+        }
+        if (!sections.containsKey("mode")) {
+            sb.appendLine("mode: rule")
+        }
+        if (!sections.containsKey("log-level")) {
+            sb.appendLine("log-level: info")
+        }
+
+        // Always enforce Android-safe TUN configuration
+        appendAndroidTunBlock(sb)
+        sb.appendLine()
+
+        // Ensure DNS block exists
+        if (!sections.containsKey("dns")) {
+            appendDefaultDnsBlock(sb, openVpn, state)
+            sb.appendLine()
+        }
+
+        var emittedProxies = false
+        var emittedRules = false
+
+        val openVpnDialer = if (openVpn != null && state.routingMode == RoutingMode.CHAIN_OVPN_OVER_PROXY) {
+            subscription.primaryGroupName
+        } else {
+            null
+        }
+        val chainProxiesOverOvpn = openVpn != null && state.routingMode == RoutingMode.CHAIN_PROXY_OVER_OVPN
+
+        for ((key, rawBlock) in sections) {
+            when (key) {
+                "tun", "external-controller", "external-ui" -> {
+                    // Replaced by Android-managed TUN / JNI control
+                    continue
+                }
+                "proxies" -> {
+                    emittedProxies = true
+                    val body = if (chainProxiesOverOvpn) {
+                        injectDialerProxyIntoProxiesSection(rawBlock, ALIAS_OPENVPN)
+                    } else {
+                        rawBlock.trimEnd()
+                    }
+                    sb.appendLine(body)
+                    if (openVpn != null) {
+                        sb.appendLine(
+                            OvpnExporter.exportToMihomoProxyEntry(
+                                profile = openVpn,
+                                nodeNameOverride = ALIAS_OPENVPN,
+                                dialerProxy = openVpnDialer,
+                            )
+                        )
+                    }
+                    sb.appendLine()
+                }
+                "rules" -> {
+                    emittedRules = true
+                    sb.appendLine("rules:")
+                    if (openVpn != null) {
+                        appendInternalOpenVpnRules(sb, state)
+                    }
+                    appendCustomRules(sb, state)
+                    // Append original subscription rules verbatim (skip the leading "rules:" line)
+                    for (line in rawBlock.lines().drop(1)) {
+                        if (line.isNotBlank()) {
+                            sb.appendLine(line)
+                        }
+                    }
+                    sb.appendLine()
+                }
+                else -> {
+                    sb.appendLine(rawBlock.trimEnd())
+                    sb.appendLine()
+                }
+            }
+        }
+
+        // If subscription only used proxy-providers without a top-level proxies: key
+        if (!emittedProxies && openVpn != null) {
+            sb.appendLine("proxies:")
+            sb.appendLine(
+                OvpnExporter.exportToMihomoProxyEntry(
+                    profile = openVpn,
+                    nodeNameOverride = ALIAS_OPENVPN,
+                    dialerProxy = openVpnDialer,
+                )
+            )
+            sb.appendLine()
+        }
+
+        // If subscription had no rules: section at all, provide sensible defaults
+        if (!emittedRules) {
+            sb.appendLine("rules:")
+            if (openVpn != null) {
+                appendInternalOpenVpnRules(sb, state)
+            }
+            appendCustomRules(sb, state)
+            if (state.bypassCn) {
+                sb.appendLine("  - GEOIP,CN,DIRECT,no-resolve")
+            }
+            val fallbackTarget = subscription.primaryGroupName ?: "DIRECT"
+            sb.appendLine("  - MATCH,$fallbackTarget")
+            sb.appendLine()
+        }
+
+        return sb.toString()
+    }
+
+    /**
+     * Splits a YAML document into an ordered map of top-level key -> verbatim block text.
+     */
+    internal fun splitTopLevelSections(yaml: String): LinkedHashMap<String, String> {
+        val sections = LinkedHashMap<String, String>()
+        var currentKey: String? = null
+        val currentBuf = StringBuilder()
+
+        fun flush() {
+            val k = currentKey ?: return
+            sections[k] = currentBuf.toString().trimEnd()
+            currentBuf.setLength(0)
+        }
+
+        for (rawLine in yaml.lines()) {
+            val trimmed = rawLine.trim()
+            val isTopLevel = rawLine.isNotEmpty() &&
+                !rawLine.startsWith(" ") &&
+                !rawLine.startsWith("\t") &&
+                !trimmed.startsWith("#") &&
+                !trimmed.startsWith("-") &&
+                trimmed.contains(':')
+
+            if (isTopLevel) {
+                flush()
+                currentKey = trimmed.substringBefore(':').trim().lowercase()
+                currentBuf.appendLine(rawLine)
+            } else if (currentKey != null) {
+                currentBuf.appendLine(rawLine)
+            }
+        }
+        flush()
+        return sections
+    }
+
+    /**
+     * Injects `dialer-proxy` into each proxy item in a `proxies:` section
+     * (supports both flow `{ name: ..., type: ... }` and block YAML items).
+     */
+    private fun injectDialerProxyIntoProxiesSection(rawBlock: String, dialerProxy: String): String {
+        val sb = StringBuilder()
+        val lines = rawBlock.lines()
+        val quoted = OvpnExporter.yamlQuote(dialerProxy)
+
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("- {") && trimmed.endsWith("}")) {
+                val withoutClose = line.trimEnd().removeSuffix("}")
+                sb.appendLine("$withoutClose, dialer-proxy: $quoted}")
+            } else if (trimmed.startsWith("- ")) {
+                sb.appendLine(line)
+                val dashIndent = line.indexOf('-')
+                val fieldIndent = " ".repeat((dashIndent + 2).coerceAtLeast(4))
+                sb.appendLine("${fieldIndent}dialer-proxy: $quoted")
+            } else if (!trimmed.startsWith("dialer-proxy:")) {
+                sb.appendLine(line)
+            }
+        }
+        return sb.toString().trimEnd()
+    }
+
+    private fun appendAndroidTunBlock(sb: StringBuilder) {
+        sb.appendLine("tun:")
+        sb.appendLine("  enable: true")
+        sb.appendLine("  stack: mixed")
+        sb.appendLine("  dns-hijack:")
+        sb.appendLine("    - any:53")
+        sb.appendLine("  auto-route: false")
+        sb.appendLine("  auto-detect-interface: false")
+    }
+
+    private fun appendDefaultDnsBlock(
+        sb: StringBuilder,
+        openVpn: OpenVpnProfileEntity?,
+        state: ActiveSelectionState,
+    ) {
+        sb.appendLine("dns:")
+        sb.appendLine("  enable: true")
+        sb.appendLine("  listen: 0.0.0.0:1053")
+        sb.appendLine("  enhanced-mode: fake-ip")
+        sb.appendLine("  nameserver:")
+        sb.appendLine("    - 223.5.5.5")
+        sb.appendLine("    - 119.29.29.29")
+
+        val customDnsList = openVpn?.customDns
+            ?.split(',', ';', ' ')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        if (openVpn != null && customDnsList.isNotEmpty() && state.internalDomains.isNotEmpty()) {
+            sb.appendLine("  nameserver-policy:")
+            val dnsInline = "[${customDnsList.joinToString(", ")}]"
+            for (domain in state.internalDomains) {
+                val clean = domain.trim().removePrefix(".")
+                if (clean.isNotEmpty()) {
+                    sb.appendLine("    \"+.$clean\": $dnsInline")
+                }
+            }
+        }
     }
 
     private fun appendInternalOpenVpnRules(sb: StringBuilder, state: ActiveSelectionState) {
@@ -146,6 +357,15 @@ object ConfigSynthesizer {
             val clean = domain.trim().removePrefix(".")
             if (clean.isNotEmpty()) {
                 sb.appendLine("  - DOMAIN-SUFFIX,$clean,$ALIAS_OPENVPN")
+            }
+        }
+    }
+
+    private fun appendCustomRules(sb: StringBuilder, state: ActiveSelectionState) {
+        for (rule in state.customRules) {
+            val clean = rule.trim().removePrefix("- ").trim()
+            if (clean.isNotEmpty() && !clean.startsWith("#")) {
+                sb.appendLine("  - $clean")
             }
         }
     }

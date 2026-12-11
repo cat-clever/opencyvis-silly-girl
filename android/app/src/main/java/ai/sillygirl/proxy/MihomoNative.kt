@@ -117,6 +117,17 @@ object MihomoNative {
         }
     }
 
+    fun getProxyGroupsJson(): String {
+        if (!jniLoaded) return "[]"
+        return runCatching { nativeGetProxyGroups() }.getOrNull() ?: "[]"
+    }
+
+    fun selectProxyGroup(groupName: String, proxyName: String): String? {
+        if (!jniLoaded) return "JNI 桥接库未加载"
+        return runCatching { nativeSelectProxyGroup(groupName, proxyName) }
+            .getOrElse { it.message ?: "切换策略组失败" }
+    }
+
     private external fun nativeIsCoreAvailable(): Boolean
     private external fun nativeGetCoreVersion(): String
     private external fun nativeInitProtectCallback(): Boolean
@@ -125,4 +136,6 @@ object MihomoNative {
     private external fun nativeStopCore()
     private external fun nativeNotifyNetworkChanged()
     private external fun nativeGetTrafficStats(): String?
+    private external fun nativeGetProxyGroups(): String?
+    private external fun nativeSelectProxyGroup(groupName: String, proxyName: String): String?
 }

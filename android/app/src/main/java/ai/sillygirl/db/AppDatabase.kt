@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RoutineEntity::class,
         SkillEntity::class,
         OpenVpnProfileEntity::class,
-        ProxyProfileEntity::class
+        ProxyProfileEntity::class,
+        ProxySubscriptionEntity::class
     ],
-    version = 10
+    version = 11
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
@@ -26,6 +27,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun skillDao(): SkillDao
     abstract fun openVpnProfileDao(): OpenVpnProfileDao
     abstract fun proxyProfileDao(): ProxyProfileDao
+    abstract fun proxySubscriptionDao(): ProxySubscriptionDao
 
     companion object {
         @Volatile
@@ -197,6 +199,32 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `proxy_subscriptions` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `url` TEXT,
+                        `rawYaml` TEXT NOT NULL,
+                        `nodeCount` INTEGER NOT NULL,
+                        `groupCount` INTEGER NOT NULL,
+                        `ruleCount` INTEGER NOT NULL,
+                        `primaryGroupName` TEXT,
+                        `uploadBytes` INTEGER,
+                        `downloadBytes` INTEGER,
+                        `totalBytes` INTEGER,
+                        `expireTimestamp` INTEGER,
+                        `lastUpdatedAt` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -213,7 +241,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_6_7,
                         MIGRATION_7_8,
                         MIGRATION_8_9,
-                        MIGRATION_9_10
+                        MIGRATION_9_10,
+                        MIGRATION_10_11
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
