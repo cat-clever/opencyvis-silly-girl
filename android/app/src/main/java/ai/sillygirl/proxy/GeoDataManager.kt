@@ -5,10 +5,12 @@ import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 
 /**
  * Manages all mihomo Geo databases (`geoip.metadb`, `GeoSite.dat`, `GeoIP.dat`, `ASN.mmdb`):
@@ -82,7 +84,7 @@ object GeoDataManager {
             }
             val tmp = File(dir, "${spec.localFileName}.extract.tmp")
             val ok = try {
-                assets.open("$ASSET_DIR/${spec.localFileName}").use { input ->
+                openBundledAssetStream(assets, spec.localFileName).use { input ->
                     tmp.outputStream().use { output ->
                         input.copyTo(output, bufferSize = 64 * 1024)
                     }
@@ -106,6 +108,17 @@ object GeoDataManager {
             if (ok) ready++
         }
         return ready
+    }
+
+    private fun openBundledAssetStream(
+        assets: android.content.res.AssetManager,
+        localFileName: String,
+    ): InputStream {
+        return try {
+            GZIPInputStream(assets.open("$ASSET_DIR/$localFileName.gz"), 64 * 1024)
+        } catch (_: Exception) {
+            assets.open("$ASSET_DIR/$localFileName")
+        }
     }
 
     fun getSummary(context: Context): GeoDataSummary {

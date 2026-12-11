@@ -71,14 +71,14 @@ jobs:
           ./android/mihomo-bridge/build.sh
           ls -lh android/app/src/main/jniLibs/arm64-v8a/libmihomo.so
 
-      - name: Bundle Geo databases (geoip.metadb, GeoSite.dat, GeoIP.dat, ASN.mmdb)
+      - name: Bundle compressed Geo databases (geoip.metadb, GeoSite.dat, GeoIP.dat, ASN.mmdb)
         run: |
           mkdir -p android/app/src/main/assets/mihomo
           BASE="https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download"
-          curl -fSL --retry 3 --retry-delay 2 "$BASE/geoip.metadb" -o android/app/src/main/assets/mihomo/geoip.metadb
-          curl -fSL --retry 3 --retry-delay 2 "$BASE/geosite.dat" -o android/app/src/main/assets/mihomo/GeoSite.dat
-          curl -fSL --retry 3 --retry-delay 2 "$BASE/geoip.dat" -o android/app/src/main/assets/mihomo/GeoIP.dat
-          curl -fSL --retry 3 --retry-delay 2 "$BASE/GeoLite2-ASN.mmdb" -o android/app/src/main/assets/mihomo/ASN.mmdb
+          curl -fSL --retry 3 --retry-delay 2 "$BASE/geoip.metadb" | gzip -9 > android/app/src/main/assets/mihomo/geoip.metadb.gz
+          curl -fSL --retry 3 --retry-delay 2 "$BASE/geosite.dat" | gzip -9 > android/app/src/main/assets/mihomo/GeoSite.dat.gz
+          curl -fSL --retry 3 --retry-delay 2 "$BASE/geoip.dat" | gzip -9 > android/app/src/main/assets/mihomo/GeoIP.dat.gz
+          curl -fSL --retry 3 --retry-delay 2 "$BASE/GeoLite2-ASN.mmdb" | gzip -9 > android/app/src/main/assets/mihomo/ASN.mmdb.gz
           ls -lh android/app/src/main/assets/mihomo/
 
       - name: Restore release signing keystore

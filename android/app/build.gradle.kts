@@ -150,7 +150,7 @@ android {
 
     androidResources {
         // The Alpine rootfs is a tar archive read straight from assets.
-        noCompress += listOf("tar", "tar.gz", "tgz", "proot-aarch64", "metadb", "dat", "mmdb")
+        noCompress += listOf("tar", "tar.gz", "tgz", "proot-aarch64", "gz")
         // Keep dotfiles (default_mount/root/.ashrc); the default AAPT pattern
         // drops everything starting with a dot.
         ignoreAssetsPattern =
