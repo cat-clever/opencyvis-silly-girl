@@ -27,6 +27,7 @@ import (
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/listener"
+	LC "github.com/metacubex/mihomo/listener/config"
 	mihomolog "github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
@@ -201,7 +202,14 @@ func StopCore() {
 	if !coreRunning {
 		return
 	}
+	tunWasEnabled := listener.GetTunConf().Enable
+	// Reset LastTunConf to disabled and close the active TUN listener so a subsequent
+	// StartCore that reuses the same fd number is never skipped by ReCreateTun.
+	listener.ReCreateTun(LC.Tun{Enable: false}, tunnel.Tunnel)
 	executor.Shutdown()
+	if !tunWasEnabled && currentTunFd >= 0 {
+		_ = syscall.Close(currentTunFd)
+	}
 	statistic.DefaultManager.ResetStatistic()
 	currentTunFd = -1
 	coreRunning = false

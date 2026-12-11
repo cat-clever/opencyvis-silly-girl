@@ -226,7 +226,8 @@ object OvpnParser {
         val primaryRemote = remotes.first()
         val resolvedProto = primaryRemote.proto ?: globalProto ?: "udp"
         val resolvedCipher = cipher ?: dataCiphers?.substringBefore(',') ?: "AES-256-GCM"
-        val resolvedAuth = auth ?: "SHA256"
+        // OpenVPN official default when `auth` directive is omitted is SHA1 (not SHA256).
+        val resolvedAuth = auth ?: "SHA1"
         val now = System.currentTimeMillis()
 
         val profile = OpenVpnProfileEntity(
