@@ -161,7 +161,9 @@ class ProxyDashboardActivity : BaseActivity() {
         debugLogSwitch.setOnCheckedChangeListener { _, isChecked ->
             if (suppressingSwitchEvents) return@setOnCheckedChangeListener
             repository.preferences.setDebugLogEnabled(isChecked)
-            triggerHotReloadIfConnected()
+            if (currentStatus.state == VpnConnectionState.CONNECTED) {
+                DualProxyVpnService.setDebugLogEnabled(this, isChecked)
+            }
         }
 
         findViewById<View>(R.id.row_bypass_cn).setOnClickListener { bypassCnSwitch.toggle() }

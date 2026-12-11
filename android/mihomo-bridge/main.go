@@ -171,11 +171,10 @@ func ReloadConfig(configYaml *C.char) *C.char {
 	}
 
 	if cfg.General != nil && currentTunFd >= 0 {
-		// Preserve the exact active TUN config so ReCreateTun sees tunConf.Equal(LastTunConf)
-		// and reuses the live Android VpnService fd without closing/reopening it.
-		activeTun := listener.GetTunConf()
-		if activeTun.Enable && activeTun.FileDescriptor >= 0 {
-			cfg.General.Tun = activeTun
+		// Copy listener.LastTunConf verbatim so ReCreateTun's tunConf.Equal(LastTunConf)
+		// is guaranteed true and never closes or reopens the live Android VpnService fd.
+		if listener.LastTunConf.Enable {
+			cfg.General.Tun = listener.LastTunConf
 		} else {
 			cfg.General.Tun.Enable = true
 			cfg.General.Tun.Stack = constant.TunGvisor

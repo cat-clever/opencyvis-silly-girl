@@ -1,6 +1,17 @@
 package ai.sillygirl.proxy
 
 import ai.sillygirl.db.OpenVpnProfileEntity
+import org.bouncycastle.asn1.pkcs.PrivateKeyInfo
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.openssl.PEMEncryptedKeyPair
+import org.bouncycastle.openssl.PEMKeyPair
+import org.bouncycastle.openssl.PEMParser
+import org.bouncycastle.openssl.jcajce.JcaPEMWriter
+import org.bouncycastle.openssl.jcajce.JceOpenSSLPKCS8DecryptorProviderBuilder
+import org.bouncycastle.openssl.jcajce.JcePEMDecryptorProviderBuilder
+import org.bouncycastle.pkcs.PKCS8EncryptedPrivateKeyInfo
+import java.io.StringReader
+import java.io.StringWriter
 import java.util.UUID
 
 /**
@@ -32,6 +43,11 @@ object OvpnParser {
             val rawContent: String,
         ) : ParseResult()
 
+        data class NeedsKeyPassphrase(
+            val rawContent: String,
+            val externalFiles: Map<String, String>,
+        ) : ParseResult()
+
         data class Error(val message: String) : ParseResult()
     }
 
@@ -44,6 +60,7 @@ object OvpnParser {
         usernameOverride: String? = null,
         passwordOverride: String? = null,
         existingId: String? = null,
+        keyPassphrase: String? = null,
     ): ParseResult {
         if (rawContent.isBlank()) {
             return ParseResult.Error("OpenVPN 配置内容为空")
@@ -204,7 +221,20 @@ object OvpnParser {
         }
 
         val clientCert = (inlineBlocks["cert"] ?: externalFiles["cert"])?.trim()?.ifEmpty { null }
-        val clientKey = (inlineBlocks["key"] ?: externalFiles["key"])?.trim()?.ifEmpty { null }
+        val rawClientKey = (inlineBlocks["key"] ?: externalFiles["key"])?.trim()?.ifEmpty { null }
+        val clientKey = if (rawClientKey != null && isEncryptedPrivateKey(rawClientKey)) {
+            if (keyPassphrase == null) {
+                return ParseResult.NeedsKeyPassphrase(
+                    rawContent = rawContent,
+                    externalFiles = externalFiles,
+                )
+            }
+            decryptPrivateKeyPem(rawClientKey, keyPassphrase).getOrElse { err ->
+                return ParseResult.Error("私钥密码错误或无法解密客户端私钥：${err.message ?: "解密失败"}")
+            }
+        } else {
+            rawClientKey
+        }
         val tlsAuth = (inlineBlocks["tls-auth"] ?: externalFiles["tls-auth"])?.trim()?.ifEmpty { null }
         val tlsCrypt = (inlineBlocks["tls-crypt"] ?: externalFiles["tls-crypt"])?.trim()?.ifEmpty { null }
         val tlsCryptV2 = (inlineBlocks["tls-crypt-v2"] ?: externalFiles["tls-crypt-v2"])?.trim()?.ifEmpty { null }
@@ -261,6 +291,40 @@ object OvpnParser {
         )
     }
 
+    fun isEncryptedPrivateKey(pem: String): Boolean {
+        val upper = pem.uppercase()
+        return upper.contains("BEGIN ENCRYPTED PRIVATE KEY") ||
+            (upper.contains("ENCRYPTED") && upper.contains("PROC-TYPE:"))
+    }
+
+    fun decryptPrivateKeyPem(pem: String, passphrase: String): Result<String> = runCatching {
+        val provider = BouncyCastleProvider()
+        val obj = PEMParser(StringReader(pem.trim())).use { it.readObject() }
+            ?: throw IllegalArgumentException("无法解析私钥 PEM 内容")
+        val privateKeyInfo: PrivateKeyInfo = when (obj) {
+            is PKCS8EncryptedPrivateKeyInfo -> {
+                val decryptor = JceOpenSSLPKCS8DecryptorProviderBuilder()
+                    .setProvider(provider)
+                    .build(passphrase.toCharArray())
+                obj.decryptPrivateKeyInfo(decryptor)
+            }
+            is PEMEncryptedKeyPair -> {
+                val decryptor = JcePEMDecryptorProviderBuilder()
+                    .setProvider(provider)
+                    .build(passphrase.toCharArray())
+                obj.decryptKeyPair(decryptor).privateKeyInfo
+            }
+            is PEMKeyPair -> obj.privateKeyInfo
+            is PrivateKeyInfo -> obj
+            else -> throw IllegalArgumentException("不支持的私钥格式: ${obj.javaClass.simpleName}")
+        }
+        val sw = StringWriter()
+        JcaPEMWriter(sw).use { writer ->
+            writer.writeObject(privateKeyInfo)
+        }
+        sw.toString().trim()
+    }
+
     /**
      * Validates that a profile has sufficient authentication material before starting VPN.
      */
@@ -269,6 +333,9 @@ object OvpnParser {
         if (profile.port !in 1..65535) return "OpenVPN 端口无效: ${profile.port}"
         if (profile.caCert.isBlank()) return "OpenVPN 缺少 CA 证书"
 
+        if (!profile.clientKey.isNullOrBlank() && isEncryptedPrivateKey(profile.clientKey)) {
+            return "OpenVPN 配置「${profile.name}」包含未解密的加密私钥，请重新导入并输入私钥密码"
+        }
         val hasCertPair = !profile.clientCert.isNullOrBlank() && !profile.clientKey.isNullOrBlank()
         val hasUserPass = !profile.username.isNullOrBlank() && !profile.password.isNullOrBlank()
         if (!hasCertPair && !hasUserPass) {

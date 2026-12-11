@@ -45,9 +45,11 @@ class DualProxyVpnService : VpnService() {
         const val ACTION_SELECT_GROUP = "ai.sillygirl.proxy.ACTION_SELECT_GROUP"
         const val ACTION_TEST_GROUP_DELAYS = "ai.sillygirl.proxy.ACTION_TEST_GROUP_DELAYS"
         const val ACTION_TEST_PROXY_DELAY = "ai.sillygirl.proxy.ACTION_TEST_PROXY_DELAY"
+        const val ACTION_SET_DEBUG_LOG = "ai.sillygirl.proxy.ACTION_SET_DEBUG_LOG"
         const val EXTRA_GROUP_NAME = "group_name"
         const val EXTRA_PROXY_NAME = "proxy_name"
         const val EXTRA_TEST_URL = "test_url"
+        const val EXTRA_DEBUG_ENABLED = "debug_enabled"
 
         fun start(context: Context) {
             val intent = Intent(context, DualProxyVpnService::class.java).setAction(ACTION_START)
@@ -80,6 +82,13 @@ class DualProxyVpnService : VpnService() {
                 .setAction(ACTION_TEST_PROXY_DELAY)
                 .putExtra(EXTRA_PROXY_NAME, proxyName)
                 .putExtra(EXTRA_TEST_URL, testUrl)
+            context.startService(intent)
+        }
+
+        fun setDebugLogEnabled(context: Context, enabled: Boolean) {
+            val intent = Intent(context, DualProxyVpnService::class.java)
+                .setAction(ACTION_SET_DEBUG_LOG)
+                .putExtra(EXTRA_DEBUG_ENABLED, enabled)
             context.startService(intent)
         }
 
@@ -180,6 +189,18 @@ class DualProxyVpnService : VpnService() {
                         ProxyLogStore.append(this@DualProxyVpnService, "INFO", "Proxy [$p] delay: ${if (delay > 0) "${delay}ms" else "timeout"}")
                         mergeAndPublishDelays(mapOf(p to delay))
                     }
+                }
+                return stickyStartMode()
+            }
+            ACTION_SET_DEBUG_LOG -> {
+                val enabled = intent.getBooleanExtra(EXTRA_DEBUG_ENABLED, false)
+                if (isConnected) {
+                    MihomoNative.setDebugLogEnabled(enabled)
+                    ProxyLogStore.append(
+                        this,
+                        "INFO",
+                        "Debug log ${if (enabled) "enabled" else "disabled"} (live)",
+                    )
                 }
                 return stickyStartMode()
             }

@@ -183,14 +183,32 @@ class OpenVpnManageActivity : BaseActivity() {
             .show()
     }
 
-    private fun attemptParsePendingOvpn() {
+    private fun attemptParsePendingOvpn(keyPassphrase: String? = null) {
         val raw = pendingRawOvpn ?: return
-        when (val result = OvpnParser.parse(raw, pendingDefaultName, pendingExternalFiles)) {
+        when (val result = OvpnParser.parse(raw, pendingDefaultName, pendingExternalFiles, keyPassphrase = keyPassphrase)) {
             is OvpnParser.ParseResult.Error -> {
                 AlertDialog.Builder(this)
                     .setTitle("导入失败")
                     .setMessage(result.message)
                     .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            }
+            is OvpnParser.ParseResult.NeedsKeyPassphrase -> {
+                val pad = (16 * resources.displayMetrics.density).toInt()
+                val pwdInput = EditText(this).apply {
+                    hint = "请输入客户端私钥密码"
+                    setSingleLine(true)
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    setPadding(pad, pad, pad, pad)
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("私钥已加密")
+                    .setMessage("该 OpenVPN 配置包含加密的客户端私钥，请输入解密密码（导入后将以本地加密形式安全保存）：")
+                    .setView(pwdInput)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        attemptParsePendingOvpn(keyPassphrase = pwdInput.text.toString())
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
                     .show()
             }
             is OvpnParser.ParseResult.MissingExternalFiles -> {
