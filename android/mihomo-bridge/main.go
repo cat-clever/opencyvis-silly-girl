@@ -131,8 +131,11 @@ func StartCore(homeDir *C.char, configYaml *C.char, tunFd C.int) *C.char {
 	currentTunFd = int(tunFd)
 	if cfg.General != nil {
 		cfg.General.Tun.Enable = true
+		cfg.General.Tun.Stack = constant.TunGvisor
+		cfg.General.Tun.MTU = 9000
 		cfg.General.Tun.FileDescriptor = currentTunFd
 		cfg.General.Tun.AutoRoute = false
+		cfg.General.Tun.AutoRedirect = false
 		cfg.General.Tun.AutoDetectInterface = false
 	}
 
@@ -161,8 +164,11 @@ func ReloadConfig(configYaml *C.char) *C.char {
 
 	if cfg.General != nil && currentTunFd >= 0 {
 		cfg.General.Tun.Enable = true
+		cfg.General.Tun.Stack = constant.TunGvisor
+		cfg.General.Tun.MTU = 9000
 		cfg.General.Tun.FileDescriptor = currentTunFd
 		cfg.General.Tun.AutoRoute = false
+		cfg.General.Tun.AutoRedirect = false
 		cfg.General.Tun.AutoDetectInterface = false
 	}
 

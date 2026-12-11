@@ -240,13 +240,13 @@ class DualProxyVpnService : VpnService() {
         // Tear down any previous session cleanly before establishing a new TUN
         tearDownCoreAndTun()
 
-        // Establish Android TUN with self-exclusion anti-loopback
+        // Establish Android TUN matching mihomo's default 198.18.0.1/30 address & DNS
         val builder = Builder()
             .setSession(getString(R.string.proxy_vpn_session_name))
             .setMtu(9000)
-            .addAddress("172.19.0.1", 30)
+            .addAddress("198.18.0.1", 30)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer("172.19.0.2")
+            .addDnsServer("198.18.0.2")
 
         runCatching { builder.addDisallowedApplication(packageName) }
             .onFailure { Log.w(TAG, "addDisallowedApplication failed: ${it.message}") }

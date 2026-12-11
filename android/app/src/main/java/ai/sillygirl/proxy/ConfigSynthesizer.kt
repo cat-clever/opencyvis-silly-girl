@@ -309,9 +309,8 @@ object ConfigSynthesizer {
     private fun appendAndroidTunBlock(sb: StringBuilder) {
         sb.appendLine("tun:")
         sb.appendLine("  enable: true")
-        sb.appendLine("  stack: mixed")
-        sb.appendLine("  inet4-address:")
-        sb.appendLine("    - 172.19.0.1/30")
+        sb.appendLine("  stack: gvisor")
+        sb.appendLine("  mtu: 9000")
         sb.appendLine("  dns-hijack:")
         sb.appendLine("    - any:53")
         sb.appendLine("  auto-route: false")
