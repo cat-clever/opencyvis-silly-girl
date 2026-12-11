@@ -64,10 +64,9 @@ jobs:
           cache-dependency-path: android/mihomo-bridge/go.mod
 
       - name: Build mihomo native bridge (libmihomo.so)
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
-          TARGET_ABIS: arm64-v8a
         run: |
+          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/27.0.12077973"
+          export TARGET_ABIS="arm64-v8a"
           chmod +x android/mihomo-bridge/build.sh
           ./android/mihomo-bridge/build.sh
           ls -lh android/app/src/main/jniLibs/arm64-v8a/libmihomo.so
