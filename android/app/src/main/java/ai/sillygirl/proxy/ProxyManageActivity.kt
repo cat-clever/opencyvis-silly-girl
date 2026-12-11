@@ -479,7 +479,7 @@ class ProxyManageActivity : BaseActivity() {
         for ((dotKey, rawVal) in fields) {
             val parts = dotKey.split('.').map { it.trim() }.filter { it.isNotEmpty() }
             if (parts.isEmpty()) continue
-            var cursor = root
+            var cursor: MutableMap<String, Any> = root
             for (i in 0 until parts.lastIndex) {
                 val seg = parts[i]
                 @Suppress("UNCHECKED_CAST")
