@@ -35,6 +35,9 @@ object OvpnExporter {
             sb.appendLine("data-ciphers $formatted")
         }
         sb.appendLine("auth ${profile.auth}")
+        if (!profile.compLzo.isNullOrBlank() && !profile.compLzo.equals("off", ignoreCase = true)) {
+            sb.appendLine("comp-lzo")
+        }
 
         if (!profile.username.isNullOrBlank() || !profile.password.isNullOrBlank()) {
             if (includeCredentials) {
@@ -128,6 +131,9 @@ object OvpnExporter {
             }
         }
         sb.appendLine("    auth: ${profile.auth}")
+        if (!profile.compLzo.isNullOrBlank() && !profile.compLzo.equals("off", ignoreCase = true)) {
+            sb.appendLine("    comp-lzo: yes")
+        }
         if (!profile.keyDirection.isNullOrBlank()) {
             sb.appendLine("    key-direction: ${yamlQuote(profile.keyDirection)}")
         }

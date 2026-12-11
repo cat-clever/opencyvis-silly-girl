@@ -115,6 +115,7 @@ object OvpnParser {
         var cipher: String? = null
         var dataCiphers: String? = null
         var auth: String? = null
+        var compLzo: String? = null
         var keyDirection: String? = null
         var hasAuthUserPass = false
         val dnsServers = mutableListOf<String>()
@@ -155,6 +156,17 @@ object OvpnParser {
                 }
                 "auth" -> {
                     args.getOrNull(0)?.let { auth = it.uppercase() }
+                }
+                "comp-lzo" -> {
+                    // In OpenVPN, comp-lzo (yes/adaptive/no) requires LZO framing (0xFA/0x66).
+                    // Mihomo enables LZO framing when comp-lzo: yes is configured.
+                    compLzo = "yes"
+                }
+                "compress" -> {
+                    val mode = args.getOrNull(0)?.lowercase().orEmpty()
+                    if (mode.isEmpty() || mode.contains("lzo") || mode == "stub" || mode == "stub-v2") {
+                        compLzo = "yes"
+                    }
                 }
                 "key-direction" -> {
                     args.getOrNull(0)?.let { dir ->
@@ -269,6 +281,7 @@ object OvpnParser {
             cipher = resolvedCipher,
             dataCiphers = dataCiphers,
             auth = resolvedAuth,
+            compLzo = compLzo,
             username = usernameOverride?.trim()?.ifEmpty { null },
             password = passwordOverride?.ifEmpty { null },
             caCert = caCert,

@@ -12,7 +12,9 @@ data class OpenVpnProfileEntity(
     val proto: String = "udp",
     val cipher: String = "AES-256-GCM",
     val dataCiphers: String? = null,
-    val auth: String = "SHA256",
+    val auth: String = "SHA1",
+    /** OpenVPN LZO framing ("yes" enables 0xFA framing for servers pushing comp-lzo no/yes). */
+    val compLzo: String? = null,
     val username: String? = null,
     /** Encrypted via ProxySecretCrypto (prefix "enc:v1:") when stored in DB. */
     val password: String? = null,

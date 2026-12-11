@@ -17,6 +17,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.switchmaterial.SwitchMaterial
 import ai.sillygirl.BaseActivity
 import ai.sillygirl.R
 import ai.sillygirl.db.OpenVpnProfileEntity
@@ -553,19 +554,61 @@ class OpenVpnManageActivity : BaseActivity() {
             is OvpnParser.ParseResult.Success -> {
                 pendingRawOvpn = null
                 pendingExternalFiles.clear()
-                lifecycleScope.launch {
-                    withContext(Dispatchers.IO) {
-                        repository.saveOpenVpnProfile(result.profile)
+                if (result.allRemotes.size > 1) {
+                    val labels = mutableListOf("全部导入（共 ${result.allRemotes.size} 个服务器地址）")
+                    result.allRemotes.forEach { ep ->
+                        labels += "${ep.server}:${ep.port} (${(ep.proto ?: result.profile.proto).uppercase()})"
                     }
-                    if (repository.preferences.current().selectedOpenVpnId == null) {
-                        repository.preferences.setSelectedOpenVpnId(result.profile.id)
-                    }
-                    loadProfiles()
-                    toast(getString(R.string.proxy_imported_count, 1))
-                    if (result.requiresAuthUserPass) {
-                        showEditAuthDialog(result.profile)
-                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("检测到多个服务器地址 (remote)")
+                        .setItems(labels.toTypedArray()) { _, which ->
+                            val profilesToSave = if (which == 0) {
+                                result.allRemotes.mapIndexed { idx, ep ->
+                                    result.profile.copy(
+                                        id = if (idx == 0) result.profile.id else java.util.UUID.randomUUID().toString(),
+                                        name = "${result.profile.name} (${ep.server}:${ep.port})",
+                                        server = ep.server,
+                                        port = ep.port,
+                                        proto = ep.proto ?: result.profile.proto,
+                                    )
+                                }
+                            } else {
+                                val ep = result.allRemotes[which - 1]
+                                listOf(
+                                    result.profile.copy(
+                                        server = ep.server,
+                                        port = ep.port,
+                                        proto = ep.proto ?: result.profile.proto,
+                                    )
+                                )
+                            }
+                            saveImportedOpenVpnProfiles(profilesToSave, result.requiresAuthUserPass)
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                } else {
+                    saveImportedOpenVpnProfiles(listOf(result.profile), result.requiresAuthUserPass)
                 }
+            }
+        }
+    }
+
+    private fun saveImportedOpenVpnProfiles(
+        profiles: List<OpenVpnProfileEntity>,
+        requiresAuthUserPass: Boolean,
+    ) {
+        if (profiles.isEmpty()) return
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                profiles.forEach { repository.saveOpenVpnProfile(it) }
+            }
+            if (!repository.preferences.current().hasAnyInternalTrack) {
+                repository.preferences.setSelectedOpenVpnId(profiles.first().id)
+            }
+            loadProfiles()
+            toast(getString(R.string.proxy_imported_count, profiles.size))
+            if (requiresAuthUserPass) {
+                showEditAuthDialog(profiles.first())
             }
         }
     }
@@ -672,6 +715,19 @@ class OpenVpnManageActivity : BaseActivity() {
                 decrypted.customDns.orEmpty(),
                 getString(R.string.proxy_openvpn_dns_hint),
             )
+            val compLzoSwitch = SwitchMaterial(this@OpenVpnManageActivity).apply {
+                text = "启用 LZO 帧头 (comp-lzo)"
+                isChecked = !decrypted.compLzo.isNullOrBlank() &&
+                    !decrypted.compLzo.equals("off", ignoreCase = true)
+                setPadding(0, (10 * resources.displayMetrics.density).toInt(), 0, 0)
+            }
+            val compLzoHint = TextView(this@OpenVpnManageActivity).apply {
+                text = "若服务端推送 comp-lzo no/yes（如握手成功拿到了内网 IP 但数据不通），请开启此项"
+                textSize = 11.5f
+                setTextColor(getColor(R.color.settings_summary))
+            }
+            container.addView(compLzoSwitch)
+            container.addView(compLzoHint)
 
             val dialog = AlertDialog.Builder(this@OpenVpnManageActivity)
                 .setTitle(R.string.proxy_openvpn_edit_profile)
@@ -703,6 +759,7 @@ class OpenVpnManageActivity : BaseActivity() {
                         proto = proto,
                         cipher = cipher,
                         auth = auth,
+                        compLzo = if (compLzoSwitch.isChecked) "yes" else null,
                         username = userInput.text.toString().trim().ifEmpty { null },
                         password = passInput.text.toString().ifEmpty { null },
                         customDns = dnsInput.text.toString().trim().ifEmpty { null },
