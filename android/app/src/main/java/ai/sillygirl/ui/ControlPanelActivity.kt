@@ -2740,7 +2740,7 @@ class ControlPanelActivity : BaseActivity() {
         hideRoutines()
         scrollChatToBottom()
 
-        scope.launch {
+        scope.launch(Dispatchers.Main) {
             val skills = try {
                 withContext(Dispatchers.IO) { skillRepository.getEnabled() }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -2750,28 +2750,7 @@ class ControlPanelActivity : BaseActivity() {
             }
             enabledSkills = skills
 
-            val builtIn = listOf(
-                SlashCommands.HelpEntry("/help", getString(R.string.input_tool_help_desc)),
-                SlashCommands.HelpEntry("/acp <prompt>", getString(R.string.input_tool_acp_desc)),
-                SlashCommands.HelpEntry("/clear, /new", getString(R.string.input_tool_new_chat_desc)),
-                SlashCommands.HelpEntry("/compact", getString(R.string.input_tool_compact_desc)),
-                SlashCommands.HelpEntry("/memory", getString(R.string.input_tool_memory_desc)),
-                SlashCommands.HelpEntry("/context", getString(R.string.input_tool_context_desc)),
-                SlashCommands.HelpEntry("/status", getString(R.string.input_tool_status_desc)),
-                SlashCommands.HelpEntry("/view", getString(R.string.input_tool_view_desc)),
-                SlashCommands.HelpEntry("/stop", getString(R.string.input_tool_stop_desc)),
-                SlashCommands.HelpEntry("/history", getString(R.string.input_tool_history_desc)),
-            )
-            val skillEntries = skills.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }.map { skill ->
-                SlashCommands.HelpEntry("/${skill.id}", buildSkillSubtitle(skill))
-            }
-            val helpText = SlashCommands.formatHelp(
-                builtInTitle = getString(R.string.slash_help_builtin_title),
-                builtInCommands = builtIn,
-                skillsTitle = getString(R.string.slash_help_skills_title),
-                skillCommands = skillEntries,
-                noSkillsText = getString(R.string.slash_help_no_skills),
-            )
+            val helpText = ai.sillygirl.engine.AgentEngine.buildAppSlashHelp(this@ControlPanelActivity, skills)
             chatAdapter.addMessage(ChatMessage(MessageType.AGENT_RESULT, helpText))
             scrollChatToBottom()
         }
@@ -2797,7 +2776,7 @@ class ControlPanelActivity : BaseActivity() {
         scrollChatToBottom()
 
         lateinit var currentJob: Job
-        currentJob = scope.launch {
+        currentJob = scope.launch(Dispatchers.Main) {
             try {
                 // Wait for any cancelled previous /acp run to close its WebSocket before opening a new one.
                 previousJob?.join()

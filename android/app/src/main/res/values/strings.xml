@@ -434,6 +434,8 @@
     <string name="pref_web_remote_frp_proxy_name_summary">Must be unique per device on the same server (default sillygirl-web)</string>
     <string name="pref_web_remote_frp_tls_title">Enable TLS</string>
     <string name="pref_web_remote_frp_tls_summary">Use TLS when connecting to frps</string>
+    <string name="pref_web_remote_frp_wss_title">Enable WSS</string>
+    <string name="pref_web_remote_frp_wss_summary">Use WebSocket Secure (wss) transport to connect to frps</string>
     <string name="pref_web_remote_frp_status_title">Tunnel status</string>
     <string name="pref_web_remote_frp_test_title">Test connectivity</string>
     <string name="pref_web_remote_frp_test_summary">Check TCP reachability and FRP auth handshake</string>

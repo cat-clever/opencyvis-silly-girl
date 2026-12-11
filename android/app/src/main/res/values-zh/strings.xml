@@ -373,6 +373,8 @@
     <string name="pref_web_remote_frp_proxy_name_summary">同一服务端下每个设备需唯一（默认 sillygirl-web）</string>
     <string name="pref_web_remote_frp_tls_title">启用 TLS 加密</string>
     <string name="pref_web_remote_frp_tls_summary">与 frps 服务端通信时启用 TLS</string>
+    <string name="pref_web_remote_frp_wss_title">启用 WSS</string>
+    <string name="pref_web_remote_frp_wss_summary">使用 WebSocket Secure (wss) 协议连接 frps 服务端</string>
     <string name="pref_web_remote_frp_status_title">隧道状态</string>
     <string name="pref_web_remote_frp_test_title">测试连通性</string>
     <string name="pref_web_remote_frp_test_summary">检测服务器 TCP 连通性及 FRP 认证握手</string>

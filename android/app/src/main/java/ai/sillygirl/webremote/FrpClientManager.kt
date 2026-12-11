@@ -123,7 +123,7 @@ class FrpClientManager(private val context: Context) {
                 Log.i(
                     TAG,
                     "Started frpc -> ${config.serverAddr}:${config.serverPort} " +
-                        "(remotePort=${config.remotePort}, localPort=${config.localPort})"
+                        "(remotePort=${config.remotePort}, localPort=${config.localPort}, wss=${config.wssEnabled})"
                 )
                 true
             } catch (e: Exception) {

@@ -665,6 +665,13 @@
                             android:summary="@string/pref_web_remote_frp_tls_summary"
                             android:defaultValue="false" />
 
+                        <SwitchPreferenceCompat
+                            android:icon="@drawable/ic_settings_shield"
+                            android:key="web_remote_frp_wss_enabled"
+                            android:title="@string/pref_web_remote_frp_wss_title"
+                            android:summary="@string/pref_web_remote_frp_wss_summary"
+                            android:defaultValue="false" />
+
                         <Preference
                             android:icon="@drawable/ic_settings_bulb"
                             android:key="web_remote_frp_status"
