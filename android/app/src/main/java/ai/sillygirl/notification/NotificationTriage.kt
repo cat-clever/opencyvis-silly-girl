@@ -151,6 +151,22 @@ object NotificationTriage {
         }
     }
 
+    /**
+     * Converts the persisted Quick Forward IM channel setting into a [channelFilter]
+     * for [resolveSendTargets] / [sendRemoteIm].
+     *
+     * `"auto"` (or blank) returns `null` (active conversation channel, or all paired
+     * channels when idle); `"all"` targets every paired channel; any specific channel
+     * id (`"telegram"`, `"feishu"`, `"qq"`, `"dingtalk"`) targets only that channel.
+     */
+    fun resolveQuickPushChannelFilter(configuredChannel: String?): String? {
+        val normalized = configuredChannel?.trim()?.lowercase().orEmpty()
+        return when (normalized) {
+            "", ConfigRepository.NOTIFICATION_IM_CHANNEL_AUTO -> null
+            else -> normalized
+        }
+    }
+
     fun buildAgentInstruction(
         event: NotificationEvent,
         decision: TriageDecision,
@@ -185,6 +201,11 @@ object NotificationTriage {
             if (!config.notificationListenerEnabled) return@withContext
 
             val isAgentMode = config.notificationListenerMode == ConfigRepository.NOTIFICATION_MODE_AGENT
+            val quickChannelFilter = if (isAgentMode) {
+                null
+            } else {
+                resolveQuickPushChannelFilter(config.notificationListenerImChannel)
+            }
             if (!isAgentMode) {
                 if (!config.imRemoteEnabled) {
                     Log.d(TAG, "Skipping notification triage (${event.packageName}): Remote IM disabled")
@@ -202,11 +223,19 @@ object NotificationTriage {
                     )
                     return@withContext
                 }
-                if (resolvePairedTargets(config, manager).isEmpty()) {
-                    Log.d(TAG, "Skipping notification triage (${event.packageName}): no paired remote IM channel")
+                if (resolveSendTargets(config, manager, quickChannelFilter).isEmpty()) {
+                    val reason = if (
+                        quickChannelFilter != null &&
+                        quickChannelFilter != ConfigRepository.NOTIFICATION_IM_CHANNEL_ALL
+                    ) {
+                        "No paired/active Remote IM channel for '$quickChannelFilter'"
+                    } else {
+                        "No paired Remote IM channel"
+                    }
+                    Log.d(TAG, "Skipping notification triage (${event.packageName}): $reason")
                     NotificationLogStore.append(
                         context, event, NotificationLogStatus.SKIPPED,
-                        "No paired Remote IM channel"
+                        reason
                     )
                     return@withContext
                 }
@@ -287,7 +316,7 @@ object NotificationTriage {
                 Log.w(TAG, "AgentService is busy; falling back to direct Remote IM")
             }
 
-            val result = sendRemoteIm(context, message)
+            val result = sendRemoteIm(context, message, channelFilter = quickChannelFilter)
             Log.i(TAG, "Notification forward result (${event.packageName}): $result")
             val forwardStatus = if (result.startsWith("Sent via Remote IM:")) {
                 NotificationLogStatus.FORWARDED

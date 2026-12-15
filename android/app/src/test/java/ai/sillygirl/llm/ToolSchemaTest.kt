@@ -360,7 +360,7 @@ class ToolSchemaTest {
             "tap", "open_app", "list_apps", "swipe", "key_event", "type_text",
             "wait", "finish", "fail", "ask_user", "handoff_user", "note", "remember", "memory",
             "save_routine", "shell", "load_skill", "browser_use", "delegate", "acp",
-            "send_remote_im", "notify_user", "web_remote"
+            "send_remote_im", "notify_user", "web_remote", "proxy"
         )
 
         val enumArray = actualProperties()
@@ -470,6 +470,35 @@ class ToolSchemaTest {
             val subEnum = webRemoteAction.getJSONArray("enum")
             val values = (0 until subEnum.length()).map { subEnum.getString(it) }
             assertEquals(listOf("enable", "disable", "enable_frp", "disable_frp", "status"), values)
+        }
+    }
+
+    @Test
+    fun `ToolSchema includes proxy action and proxy_action enum for main and subagent`() {
+        for (mode in listOf(ToolSchema.Mode.MAIN, ToolSchema.Mode.SUB_AGENT)) {
+            val params = ToolSchema.phoneActionTool(mode)
+                .getJSONObject("function")
+                .getJSONObject("parameters")
+            val props = params.getJSONObject("properties")
+            val actionEnum = props.getJSONObject("action_type").getJSONArray("enum")
+            val actions = (0 until actionEnum.length()).map { actionEnum.getString(it) }
+            assertTrue("proxy missing in $mode", "proxy" in actions)
+
+            val proxyAction = props.getJSONObject("proxy_action")
+            val subEnum = proxyAction.getJSONArray("enum")
+            val values = (0 until subEnum.length()).map { subEnum.getString(it) }
+            assertEquals(
+                listOf(
+                    "status", "start", "stop", "pause", "resume", "reload",
+                    "enable_debug", "disable_debug", "get_logs", "clear_logs",
+                    "list_profiles", "select_group", "set_routing_mode", "test_delay"
+                ),
+                values
+            )
+            assertTrue("proxy_log_lines missing", props.has("proxy_log_lines"))
+            assertTrue("proxy_group missing", props.has("proxy_group"))
+            assertTrue("proxy_node missing", props.has("proxy_node"))
+            assertTrue("proxy_routing_mode missing", props.has("proxy_routing_mode"))
         }
     }
 

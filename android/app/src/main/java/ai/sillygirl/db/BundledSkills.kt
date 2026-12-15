@@ -17,6 +17,7 @@ object BundledSkills {
     const val USER_NOTIFY_ID = "user-notify"
     const val SKILL_CREATOR_ID = "skill-creator"
     const val WEB_REMOTE_ID = "web-remote"
+    const val DUAL_PROXY_ID = "dual-proxy"
     const val VD_COORDINATES_ID = "vd-coordinates"
 
     val ids: Set<String> = setOf(
@@ -25,6 +26,7 @@ object BundledSkills {
         USER_NOTIFY_ID,
         SKILL_CREATOR_ID,
         WEB_REMOTE_ID,
+        DUAL_PROXY_ID,
         VD_COORDINATES_ID,
     )
 
@@ -40,6 +42,7 @@ object BundledSkills {
         Definition(USER_NOTIFY_ID, "1.1.0", USER_NOTIFY),
         Definition(SKILL_CREATOR_ID, "2.1.0", SKILL_CREATOR),
         Definition(WEB_REMOTE_ID, "1.0.0", WEB_REMOTE),
+        Definition(DUAL_PROXY_ID, "1.0.0", DUAL_PROXY),
         Definition(VD_COORDINATES_ID, "1.0.0", VD_COORDINATES),
     )
 
@@ -300,6 +303,41 @@ description: 开启、关闭或查询 Web 远程桌面与 FRP 内网穿透，并
 
 - 调用 `web_remote` 后，在 `finish(reply=...)` 中明确告知当前状态（Web 远程与 FRP 隧道是否运行），并原样附上返回的全部可用访问链接（含 `token` 参数）。
 - 如果用户是通过远程 IM（飞书 / Telegram / QQ / 钉钉）下达的指令，直接把状态和访问链接作为最终回复返回即可（IM 通道会自动回复给用户）；不要编造任何未在工具返回结果中出现的 IP、端口或 token。
+"""
+
+    // ── Dual-protocol proxy control ─────────────────────────────────────
+
+    private const val DUAL_PROXY = """---
+name: 双协议代理控制
+version: 1.0.0
+description: 控制手机内置的双协议代理（OpenVPN/Mesh + Clash/mihomo VPN）：查询状态、开启、关闭、暂停、恢复、热重载、开关 Debug 日志、读取/清空 Debug 日志、列出配置、切换策略组节点、切换路由模式及测速。当用户要求操作代理/VPN 或排查代理日志时使用。
+---
+
+# 双协议代理控制
+
+通过内置工具 `action_type=proxy` 直接管理双协议代理。**不要**去打开设置页面点击按钮。
+
+## 常用动作（`proxy_action`）
+
+- **查询状态**：`proxy(proxy_action="status")` — 查看连接状态（connected / connecting / paused / disconnected / error）、OpenVPN 与 Clash 双轨状态、内网 IP、实时网速、路由模式、Debug 日志开关和策略组。
+- **开启 / 恢复代理**：`proxy(proxy_action="start")` 或 `proxy(proxy_action="resume")` — 启动或从暂停状态恢复双协议 VPN。若系统尚未授予 VPN 权限或未选择任何配置，工具会返回明确提示。
+- **暂停代理**：`proxy(proxy_action="pause")` — 临时暂停代理（释放 TUN 并标记为 `paused`，保留当前配置与自动重连抑制），后续可用 `resume` 或 `start` 恢复。
+- **关闭代理**：`proxy(proxy_action="stop")` — 完全断开双协议代理（状态变为 `disconnected`）。
+- **热重载配置**：`proxy(proxy_action="reload")` — 在不中断 VPN 通道的情况下热重载 mihomo 配置。
+- **Debug 日志**：
+  - 开启 Debug：`proxy(proxy_action="enable_debug")`（已连接时立即生效）。
+  - 关闭 Debug：`proxy(proxy_action="disable_debug")`。
+  - 获取 Debug 日志：`proxy(proxy_action="get_logs", proxy_log_lines=150)`（默认 120 行，最大 500 行）。
+  - 清空日志：`proxy(proxy_action="clear_logs")`。
+- **配置与策略组**：
+  - 列出全部配置与实时策略组：`proxy(proxy_action="list_profiles")`。
+  - 切换策略组节点：`proxy(proxy_action="select_group", proxy_group="组名", proxy_node="节点名")`。
+  - 切换路由模式：`proxy(proxy_action="set_routing_mode", proxy_routing_mode="parallel" | "chain_ovpn_over_proxy" | "chain_proxy_over_ovpn")`。
+  - 测试延迟：`proxy(proxy_action="test_delay")`（可选 `proxy_group` 或 `proxy_node`）。
+
+## 排查建议
+
+- 当用户要求排查代理连接问题时，建议顺序：`status` → 若 Debug 未开启则 `enable_debug` → 复现或等待片刻 → `get_logs` 读取日志并分析报错原因，不要编造日志内容。
 """
 
     // ── Virtual display coordinate grid ─────────────────────────────────

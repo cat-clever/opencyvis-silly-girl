@@ -77,7 +77,7 @@ object HttpClientProvider {
         }
     }
 
-    val shared: OkHttpClient by lazy {
+    private val sharedLazy = lazy {
         OkHttpClient.Builder()
             .proxySelector(dynamicProxySelector)
             .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
@@ -86,5 +86,19 @@ object HttpClientProvider {
             .build()
     }
 
+    val shared: OkHttpClient by sharedLazy
+
     fun newBuilder(): OkHttpClient.Builder = shared.newBuilder()
+
+    /**
+     * Drop idle pooled connections and invalidate cached VPN proxy state.
+     * Call after network switches or when manually restarting a long-lived
+     * IM channel so fresh sockets are opened instead of reusing stale/half-open ones.
+     */
+    fun resetConnections() {
+        cachedAtMs = 0L
+        if (sharedLazy.isInitialized()) {
+            runCatching { shared.connectionPool.evictAll() }
+        }
+    }
 }

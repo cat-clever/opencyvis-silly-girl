@@ -25,8 +25,17 @@ interface ChatDao {
     @Insert
     fun insertConversation(conv: ConversationEntity): Long
 
+    @Update
+    fun updateConversation(conv: ConversationEntity)
+
     @Insert
     fun insertMessage(msg: ChatMessageEntity)
+
+    @Insert
+    fun insertMessages(messages: List<ChatMessageEntity>)
+
+    @Query("DELETE FROM chat_messages WHERE conversationId = :convId")
+    fun deleteMessagesForConversation(convId: Long)
 
     @Query("UPDATE conversations SET status = :status, updatedAt = :updatedAt WHERE id = :convId")
     fun updateStatus(convId: Long, status: String, updatedAt: Long)

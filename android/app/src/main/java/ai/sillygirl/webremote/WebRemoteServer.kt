@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -33,6 +34,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.CRC32
+import java.util.zip.GZIPOutputStream
 import kotlin.concurrent.thread
 
 /**
@@ -57,6 +59,14 @@ data class WebCapturedFrame(
     val generation: Long?,
 )
 
+/** A launchable app entry shown in the web remote app switcher. */
+data class WebAppEntry(
+    val packageName: String,
+    val label: String,
+    val isTop: Boolean,
+    val isSystem: Boolean,
+)
+
 /**
  * The Android-side operations the web remote needs. Implemented by AgentService,
  * which owns the virtual display, privilege backend and agent engine.
@@ -70,6 +80,24 @@ interface WebRemoteBridge {
      * on-device SurfaceView).
      */
     fun currentFrameGeneration(): Long?
+
+    /**
+     * Wait up to [timeoutMs] for [currentFrameGeneration] to advance past [lastGeneration].
+     * Implementations with a local ImageReader can wake immediately when a new frame arrives.
+     */
+    fun waitForNextFrame(lastGeneration: Long, timeoutMs: Long): Long? {
+        if (timeoutMs > 0L) Thread.sleep(timeoutMs)
+        return currentFrameGeneration()
+    }
+
+    /** Whether this bridge can feed raw bitmaps directly to [H264StreamEncoder]. */
+    fun supportsH264(): Boolean = false
+
+    /**
+     * Draw the latest display frame directly onto [encoder]'s hardware input surface.
+     * Returns the rendered frame generation, or null if unavailable.
+     */
+    fun renderLatestFrameForH264(encoder: H264StreamEncoder): Long? = null
 
     fun captureFrame(maxWidth: Int, quality: Int): WebCapturedFrame?
 
@@ -100,6 +128,32 @@ interface WebRemoteBridge {
     fun createVirtualDisplay() {
         onClientConnected()
     }
+
+    /** List launchable apps along with the current top package on the virtual display. */
+    suspend fun listLaunchableApps(): Pair<String?, List<WebAppEntry>> = null to emptyList()
+
+    /** Launch [packageName] onto the virtual display. */
+    suspend fun launchAppOnDisplay(packageName: String): Pair<Boolean, String> =
+        false to "当前环境不支持应用启动"
+
+    /** Force-stop (and optionally relaunch) the current foreground app on the virtual display. */
+    suspend fun stopOrRestartCurrentApp(restart: Boolean): Pair<Boolean, String> =
+        false to "当前环境不支持停止应用"
+
+    /** Read the Android device clipboard text. */
+    suspend fun getClipboardText(): Pair<Boolean, String> = false to ""
+
+    /** Write [text] to the Android device clipboard, optionally pasting it into the virtual display. */
+    suspend fun setClipboardText(text: String, paste: Boolean): Pair<Boolean, String> =
+        false to "当前环境不支持剪贴板同步"
+
+    /** Toggle virtual display orientation between portrait and landscape. */
+    suspend fun rotateVirtualDisplay(): Pair<Boolean, String> =
+        false to "当前环境不支持切换横竖屏"
+
+    /** Destroy and recreate the virtual display when idle. */
+    suspend fun recreateVirtualDisplay(): Pair<Boolean, String> =
+        false to "当前环境不支持重置虚拟桌面"
 
     /**
      * Called when a browser connects. Implementations can lazily create the
@@ -136,12 +190,28 @@ class WebRemoteServer(
     companion object {
         private const val TAG = "WebRemoteServer"
         private const val WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-        private const val TARGET_WIDTH = 720
-        private const val JPEG_QUALITY = 70
+        private const val HIGH_WIDTH = 720
+        private const val HIGH_QUALITY = 78
+        private const val MEDIUM_WIDTH = 640
+        private const val MEDIUM_QUALITY = 68
+        private const val LOW_WIDTH = 540
+        private const val LOW_QUALITY = 58
+        private const val SHARPEN_QUALITY = 84
+        private const val IDLE_SHARPEN_DELAY_NS = 350_000_000L
+        private const val MAX_IN_FLIGHT_FRAMES = 2
+        private const val MAX_H264_IN_FLIGHT_FRAMES = 4
+        private const val ACK_STALL_TIMEOUT_NS = 1_200_000_000L
+        private const val SOCKET_BUFFER_BYTES = 64 * 1024
         private const val MAX_HEADER_BYTES = 16 * 1024
         private const val MAX_MESSAGE_BYTES = 1 shl 20
         private const val MAX_CLIENTS = 4
         const val MAX_FAILED_AUTH_ATTEMPTS = 5
+
+        internal const val H264_MAGIC_0: Byte = 0x48 // 'H'
+        internal const val H264_MAGIC_1: Byte = 0x32 // '2'
+        internal const val H264_FLAG_CONFIG: Int = 1 shl 0
+        internal const val H264_FLAG_KEYFRAME: Int = 1 shl 1
+        internal const val H264_HEADER_BYTES = 12
 
         private const val OP_CONTINUATION = 0x0
         private const val OP_TEXT = 0x1
@@ -149,6 +219,23 @@ class WebRemoteServer(
         private const val OP_CLOSE = 0x8
         private const val OP_PING = 0x9
         private const val OP_PONG = 0xA
+
+        internal fun packH264Packet(frame: H264EncodedFrame): ByteArray {
+            val packet = ByteArray(H264_HEADER_BYTES + frame.data.size)
+            packet[0] = H264_MAGIC_0
+            packet[1] = H264_MAGIC_1
+            var flags = 0
+            if (frame.isConfig) flags = flags or H264_FLAG_CONFIG
+            if (frame.isKeyFrame) flags = flags or H264_FLAG_KEYFRAME
+            packet[2] = flags.toByte()
+            packet[3] = 0
+            val pts = frame.ptsUs
+            for (i in 0 until 8) {
+                packet[4 + i] = ((pts ushr (56 - 8 * i)) and 0xFF).toByte()
+            }
+            System.arraycopy(frame.data, 0, packet, H264_HEADER_BYTES, frame.data.size)
+            return packet
+        }
     }
 
     @Volatile
@@ -165,6 +252,12 @@ class WebRemoteServer(
     private var acceptThread: Thread? = null
     private var pumpThread: Thread? = null
 
+    private val h264Lock = Any()
+    private var h264Encoder: H264StreamEncoder? = null
+    private var h264DisplayKey: String = ""
+    @Volatile
+    private var h264Unavailable = false
+
     @Volatile
     private var forceNextFrame = false
     @Volatile
@@ -180,6 +273,19 @@ class WebRemoteServer(
             "<!doctype html><meta charset=utf-8><h1>Silly Girl web page missing</h1>"
                 .toByteArray(Charsets.UTF_8)
         }
+    }
+
+    private val pageBytesGzip: ByteArray by lazy { gzipBytes(pageBytes) }
+
+    @Volatile
+    private var cachedIconKey: Int = -1
+    @Volatile
+    private var cachedIconPng: ByteArray = ByteArray(0)
+
+    private fun gzipBytes(input: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream((input.size / 3).coerceAtLeast(256))
+        GZIPOutputStream(out).use { it.write(input) }
+        return out.toByteArray()
     }
 
     // ── Lifecycle ────────────────────────────────────────────────────────
@@ -214,6 +320,7 @@ class WebRemoteServer(
         isRunning = false
         runCatching { serverSocket?.close() }
         serverSocket = null
+        stopH264Encoder()
         for (client in clients.toList()) client.close()
         clients.clear()
         acceptThread?.interrupt()
@@ -222,6 +329,67 @@ class WebRemoteServer(
         pumpThread = null
         scope.cancel()
         Log.i(TAG, "Web remote stopped")
+    }
+
+    private fun ensureH264Encoder(width: Int, height: Int, fps: Int): H264StreamEncoder? {
+        if (h264Unavailable || !bridge.supportsH264()) return null
+        val key = "${width}x${height}"
+        synchronized(h264Lock) {
+            val existing = h264Encoder
+            if (existing != null && existing.isAlive() && h264DisplayKey == key) {
+                return existing
+            }
+            existing?.stop()
+            h264Encoder = null
+            val encoder = H264StreamEncoder(
+                requestedWidth = width,
+                requestedHeight = height,
+                targetFps = if (fps > 0) fps else 30,
+                onFrame = { encoded -> broadcastH264Frame(encoded) }
+            )
+            if (!encoder.start()) {
+                h264Unavailable = true
+                Log.w(TAG, "Hardware H.264 unavailable on this device; falling back to JPEG")
+                for (client in clients) {
+                    if (client.useH264) {
+                        client.fallbackToJpeg()
+                    }
+                }
+                return null
+            }
+            h264Encoder = encoder
+            h264DisplayKey = key
+            return encoder
+        }
+    }
+
+    private fun stopH264Encoder() {
+        synchronized(h264Lock) {
+            h264Encoder?.stop()
+            h264Encoder = null
+            h264DisplayKey = ""
+        }
+    }
+
+    private fun requestH264KeyFrame() {
+        synchronized(h264Lock) {
+            h264Encoder?.requestKeyFrame()
+        }
+    }
+
+    private fun broadcastH264Frame(frame: H264EncodedFrame) {
+        val packet = packH264Packet(frame)
+        val item = OutboundFrame(
+            bytes = packet,
+            isH264 = true,
+            isConfig = frame.isConfig,
+            isKeyFrame = frame.isKeyFrame,
+        )
+        for (client in clients) {
+            if (client.useH264) {
+                client.enqueueH264(item)
+            }
+        }
     }
 
     // ── Accept / HTTP ────────────────────────────────────────────────────
@@ -263,8 +431,8 @@ class WebRemoteServer(
 
     private fun handleConnection(socket: Socket) {
         socket.soTimeout = 15_000
-        val input = BufferedInputStream(socket.getInputStream())
-        val output = BufferedOutputStream(socket.getOutputStream())
+        val input = BufferedInputStream(socket.getInputStream(), 16 * 1024)
+        val output = BufferedOutputStream(socket.getOutputStream(), SOCKET_BUFFER_BYTES)
 
         val request = readRequest(input) ?: run {
             respond(output, "400 Bad Request", "text/plain; charset=utf-8", "Bad request".toByteArray())
@@ -282,18 +450,28 @@ class WebRemoteServer(
             return
         }
 
+        val acceptsGzip = (request.headers["accept-encoding"] ?: "").contains("gzip", ignoreCase = true)
+
         when (path) {
-            "/", "/index.html" -> respond(
-                output, "200 OK", "text/html; charset=utf-8", pageBytes,
-                extraHeaders = "Content-Security-Policy: default-src 'self'; " +
-                    "style-src 'unsafe-inline'; script-src 'unsafe-inline'; " +
-                    "img-src 'self' blob: data:; connect-src 'self' ws: wss:\r\n"
-            )
+            "/", "/index.html" -> {
+                val body = if (acceptsGzip) pageBytesGzip else pageBytes
+                val encodingHeader = if (acceptsGzip) "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n" else ""
+                respond(
+                    output, "200 OK", "text/html; charset=utf-8", body,
+                    extraHeaders = encodingHeader +
+                        "Content-Security-Policy: default-src 'self'; " +
+                        "style-src 'unsafe-inline'; script-src 'unsafe-inline'; " +
+                        "img-src 'self' blob: data:; connect-src 'self' ws: wss:\r\n"
+                )
+            }
             "/health" -> respond(output, "200 OK", "text/plain; charset=utf-8", "ok".toByteArray())
             "/favicon.ico", "/icon.png" -> {
                 val icon = loadAppIconPng()
                 if (icon.isNotEmpty()) {
-                    respond(output, "200 OK", "image/png", icon)
+                    respond(
+                        output, "200 OK", "image/png", icon,
+                        cacheControl = "public, max-age=86400"
+                    )
                 } else {
                     respond(output, "204 No Content", "image/x-icon", ByteArray(0))
                 }
@@ -355,10 +533,42 @@ class WebRemoteServer(
 
     // ── Frame pump ───────────────────────────────────────────────────────
 
+    private data class QualityProfile(val maxWidth: Int, val quality: Int)
+
+    private fun selectQualityProfile(currentTier: Int, slowestFrameMs: Double): Pair<Int, QualityProfile> {
+        // Hysteresis prevents rapid oscillation between quality tiers.
+        val nextTier = when (currentTier) {
+            0 -> when { // HIGH
+                slowestFrameMs >= 145.0 -> 2
+                slowestFrameMs >= 65.0 -> 1
+                else -> 0
+            }
+            1 -> when { // MEDIUM
+                slowestFrameMs >= 145.0 -> 2
+                slowestFrameMs <= 42.0 -> 0
+                else -> 1
+            }
+            else -> when { // LOW
+                slowestFrameMs <= 42.0 -> 0
+                slowestFrameMs <= 105.0 -> 1
+                else -> 2
+            }
+        }
+        val profile = when (nextTier) {
+            0 -> QualityProfile(HIGH_WIDTH, HIGH_QUALITY)
+            1 -> QualityProfile(MEDIUM_WIDTH, MEDIUM_QUALITY)
+            else -> QualityProfile(LOW_WIDTH, LOW_QUALITY)
+        }
+        return nextTier to profile
+    }
+
     private fun pumpLoop() {
         var lastGeneration: Long? = null
         var lastHash = 0
         var lastCaptureAtNs = 0L
+        var lastMotionAtNs = 0L
+        var lastSentQuality = HIGH_QUALITY
+        var qualityTier = 0
         var lastSignature = ""
 
         while (isRunning) {
@@ -367,6 +577,9 @@ class WebRemoteServer(
                     lastGeneration = null
                     lastHash = 0
                     lastSignature = ""
+                    qualityTier = 0
+                    lastSentQuality = HIGH_QUALITY
+                    stopH264Encoder()
                     Thread.sleep(250)
                     continue
                 }
@@ -379,41 +592,131 @@ class WebRemoteServer(
                 }
 
                 if (info.displayId < 0 || info.width <= 0 || info.height <= 0) {
+                    stopH264Encoder()
                     Thread.sleep(300)
+                    continue
+                }
+
+                val nowNs = System.nanoTime()
+                val force = forceNextFrame
+
+                val h264Requested = clients.any { it.useH264 }
+                val activeEncoder = if (h264Requested && bridge.supportsH264()) {
+                    ensureH264Encoder(info.width, info.height, effectiveFps(requestedFps, info.maxFps))
+                } else {
+                    if (h264Encoder != null) stopH264Encoder()
+                    null
+                }
+
+                val readyH264 = if (activeEncoder != null) {
+                    clients.filter { it.useH264 && (force || it.canAcceptFrame(nowNs)) }
+                } else {
+                    emptyList()
+                }
+                val readyJpeg = clients.filter {
+                    (!it.useH264 || activeEncoder == null) && (force || it.canAcceptFrame(nowNs))
+                }
+
+                if (readyH264.isEmpty() && readyJpeg.isEmpty()) {
+                    Thread.sleep(6)
                     continue
                 }
 
                 val generation = bridge.currentFrameGeneration()
                 val hasLocalReader = generation != null
                 val minIntervalNs = frameIntervalNs(requestedFps, hasLocalReader, info.maxFps)
-                // Monotonic clock that also works off-device (unit tests).
-                val nowNs = System.nanoTime()
                 val elapsedNs = nowNs - lastCaptureAtNs
-                if (lastCaptureAtNs != 0L && elapsedNs < minIntervalNs) {
-                    val remainingMs = ((minIntervalNs - elapsedNs) / 1_000_000L).coerceIn(1L, 15L)
+                if (!force && lastCaptureAtNs != 0L && elapsedNs < minIntervalNs) {
+                    val remainingMs = ((minIntervalNs - elapsedNs) / 1_000_000L).coerceIn(1L, 10L)
                     Thread.sleep(remainingMs)
                     continue
                 }
 
-                val force = forceNextFrame
-                if (hasLocalReader && !force && generation == lastGeneration) {
-                    val idleSleepMs = (minIntervalNs / 2_000_000L).coerceIn(2L, 30L)
-                    Thread.sleep(idleSleepMs)
+                val needIdleSharpen = readyJpeg.isNotEmpty() &&
+                    !force &&
+                    lastSentQuality < HIGH_QUALITY &&
+                    lastMotionAtNs != 0L &&
+                    (nowNs - lastMotionAtNs) >= IDLE_SHARPEN_DELAY_NS
+
+                if (hasLocalReader && !force && !needIdleSharpen && generation == lastGeneration) {
+                    val waitMs = if (readyJpeg.isNotEmpty() && lastSentQuality < HIGH_QUALITY) 50L else 120L
+                    bridge.waitForNextFrame(generation!!, waitMs)
                     continue
                 }
 
                 lastCaptureAtNs = nowNs
-                val frame = bridge.captureFrame(TARGET_WIDTH, JPEG_QUALITY)
-                if (frame == null) {
-                    Thread.sleep(100)
-                    continue
-                }
-                lastGeneration = frame.generation ?: generation
+                var updatedGeneration: Long? = null
 
-                val hash = crc32(frame.jpeg)
-                if (force || hash != lastHash) {
-                    lastHash = hash
-                    for (client in clients) client.enqueueFrame(frame.jpeg)
+                // Fast hardware H.264 path (zero JPEG encode, zero full-res Bitmap copy).
+                if (activeEncoder != null && readyH264.isNotEmpty()) {
+                    val slowestH264Ms = readyH264.maxOfOrNull { it.estimatedFrameMs() } ?: 20.0
+                    val targetBitrate = when {
+                        slowestH264Ms >= 130.0 -> 1_600_000
+                        slowestH264Ms >= 65.0 -> 2_600_000
+                        else -> 3_800_000
+                    }
+                    activeEncoder.updateBitrate(targetBitrate)
+                    if (force || readyH264.any { it.needsKeyFrame }) {
+                        activeEncoder.requestKeyFrame()
+                    }
+                    val renderedGen = bridge.renderLatestFrameForH264(activeEncoder)
+                    if (renderedGen != null) {
+                        updatedGeneration = renderedGen
+                    }
+                }
+
+                // Fallback / compatible JPEG path for clients not using H.264.
+                if (readyJpeg.isNotEmpty()) {
+                    val slowestMs = readyJpeg.maxOfOrNull { it.estimatedFrameMs() } ?: 20.0
+                    val (nextTier, adaptiveProfile) = selectQualityProfile(qualityTier, slowestMs)
+                    qualityTier = nextTier
+                    val profile = if (needIdleSharpen) {
+                        QualityProfile(HIGH_WIDTH, SHARPEN_QUALITY)
+                    } else {
+                        adaptiveProfile
+                    }
+
+                    val frame = bridge.captureFrame(profile.maxWidth, profile.quality)
+                    if (frame == null) {
+                        if (updatedGeneration == null) {
+                            Thread.sleep(60)
+                            continue
+                        }
+                    } else {
+                        val newGen = frame.generation ?: generation
+                        val genChanged = hasLocalReader && newGen != lastGeneration
+                        updatedGeneration = newGen
+
+                        val shouldSend = if (force || needIdleSharpen || genChanged) {
+                            true
+                        } else {
+                            val hash = crc32(frame.jpeg)
+                            if (hash != lastHash) {
+                                lastHash = hash
+                                true
+                            } else {
+                                false
+                            }
+                        }
+
+                        if (shouldSend) {
+                            if (genChanged || force) {
+                                lastHash = crc32(frame.jpeg)
+                            }
+                            if (!needIdleSharpen) {
+                                lastMotionAtNs = nowNs
+                            }
+                            lastSentQuality = profile.quality
+                            val item = OutboundFrame(bytes = frame.jpeg, isH264 = false)
+                            for (client in readyJpeg) client.enqueueJpeg(item)
+                        }
+                    }
+                }
+
+                if (updatedGeneration != null) {
+                    lastGeneration = updatedGeneration
+                } else if (hasLocalReader) {
+                    lastGeneration = generation
                 }
                 forceNextFrame = false
             } catch (_: InterruptedException) {
@@ -446,7 +749,7 @@ class WebRemoteServer(
         } else if (hasLocalReader) {
             33_333_333L
         } else {
-            220_000_000L
+            66_666_667L
         }
     }
 
@@ -506,7 +809,11 @@ class WebRemoteServer(
     }
 
     private fun loadAppIconPng(): ByteArray {
-        val iconRes = when (AppIconManager.selected(context)) {
+        val selected = AppIconManager.selected(context)
+        if (cachedIconKey == selected && cachedIconPng.isNotEmpty()) {
+            return cachedIconPng
+        }
+        val iconRes = when (selected) {
             1 -> R.mipmap.ic_launcher_v1
             2 -> R.mipmap.ic_launcher_v2
             3 -> R.mipmap.ic_launcher_v3
@@ -526,7 +833,10 @@ class WebRemoteServer(
             val out = ByteArrayOutputStream()
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             bitmap.recycle()
-            out.toByteArray()
+            val png = out.toByteArray()
+            cachedIconPng = png
+            cachedIconKey = selected
+            png
         } catch (e: Exception) {
             Log.w(TAG, "Failed to load app icon for favicon: ${e.message}")
             ByteArray(0)
@@ -539,11 +849,12 @@ class WebRemoteServer(
         contentType: String,
         body: ByteArray,
         extraHeaders: String = "",
+        cacheControl: String = "no-store",
     ) {
         val head = "HTTP/1.1 $status\r\n" +
             "Content-Type: $contentType\r\n" +
             "Content-Length: ${body.size}\r\n" +
-            "Cache-Control: no-store\r\n" +
+            "Cache-Control: $cacheControl\r\n" +
             "X-Content-Type-Options: nosniff\r\n" +
             "Connection: close\r\n" +
             extraHeaders +
@@ -584,19 +895,44 @@ class WebRemoteServer(
 
     // ── WebSocket connection ─────────────────────────────────────────────
 
+    private data class OutboundFrame(
+        val bytes: ByteArray,
+        val isH264: Boolean,
+        val isConfig: Boolean = false,
+        val isKeyFrame: Boolean = false,
+    )
+
     private inner class WsConnection(
         private val socket: Socket,
         private val input: BufferedInputStream,
         private val output: BufferedOutputStream,
     ) {
         private val writeLock = Any()
-        private val frameQueue = ArrayBlockingQueue<ByteArray>(2)
+        private val queueLock = Any()
+        private val frameQueue = ArrayBlockingQueue<OutboundFrame>(8)
         private var writerThread: Thread? = null
 
         @Volatile
         private var open = true
         @Volatile
         private var control = true
+        @Volatile
+        var useH264 = false
+            private set
+        @Volatile
+        var needsKeyFrame = false
+            private set
+        @Volatile
+        private var sentConfig = false
+        @Volatile
+        private var clientSupportsAck = false
+        private val inFlightFrames = AtomicInteger(0)
+        @Volatile
+        private var lastFrameSentAtNs = 0L
+        @Volatile
+        private var smoothedFrameMs = 20.0
+        private val sentTimestampsNs = ArrayDeque<Long>()
+        private val metricsLock = Any()
 
         private var pointerDown = false
         private var downTime = 0L
@@ -617,18 +953,91 @@ class WebRemoteServer(
             }
         }
 
-        fun enqueueFrame(bytes: ByteArray) {
-            if (!open) return
-            if (!frameQueue.offer(bytes)) {
-                frameQueue.poll()
-                frameQueue.offer(bytes)
+        fun canAcceptFrame(nowNs: Long): Boolean {
+            if (!open) return false
+            if (!clientSupportsAck) {
+                return frameQueue.remainingCapacity() > 0
             }
+            val limit = if (useH264) MAX_H264_IN_FLIGHT_FRAMES else MAX_IN_FLIGHT_FRAMES
+            val inFlight = inFlightFrames.get()
+            if (inFlight < limit) return true
+            val lastSent = lastFrameSentAtNs
+            if (lastSent != 0L && (nowNs - lastSent) >= ACK_STALL_TIMEOUT_NS) {
+                // Safety valve in case an ACK was lost or the browser tab was throttled.
+                inFlightFrames.set(0)
+                synchronized(metricsLock) { sentTimestampsNs.clear() }
+                return true
+            }
+            return false
+        }
+
+        fun estimatedFrameMs(): Double = smoothedFrameMs
+
+        fun enqueueJpeg(frame: OutboundFrame) {
+            if (!open) return
+            synchronized(queueLock) {
+                frameQueue.clear()
+                frameQueue.offer(frame)
+            }
+        }
+
+        fun enqueueH264(frame: OutboundFrame) {
+            if (!open || !useH264) return
+            synchronized(queueLock) {
+                if (frame.isConfig) {
+                    sentConfig = true
+                    frameQueue.clear()
+                    frameQueue.offer(frame)
+                    return
+                }
+                if (!sentConfig) {
+                    val cfg = synchronized(h264Lock) { h264Encoder?.latestConfig }
+                    if (cfg != null) {
+                        val cfgPacket = packH264Packet(H264EncodedFrame(isConfig = true, isKeyFrame = false, ptsUs = 0L, data = cfg))
+                        frameQueue.clear()
+                        frameQueue.offer(OutboundFrame(cfgPacket, isH264 = true, isConfig = true))
+                        sentConfig = true
+                    }
+                }
+                if (frame.isKeyFrame) {
+                    // Keep any queued config packet, drop stale P-frames so keyframe renders immediately.
+                    val preserved = ArrayList<OutboundFrame>(2)
+                    while (true) {
+                        val item = frameQueue.poll() ?: break
+                        if (item.isConfig) preserved.add(item)
+                    }
+                    for (item in preserved) frameQueue.offer(item)
+                    frameQueue.offer(frame)
+                    needsKeyFrame = false
+                    return
+                }
+                if (needsKeyFrame) {
+                    // Wait for next IDR keyframe so decoder never sees broken P-frame references.
+                    return
+                }
+                if (!frameQueue.offer(frame)) {
+                    // Network congested: drop this P-frame and ask encoder for a clean recovery IDR.
+                    needsKeyFrame = true
+                    requestH264KeyFrame()
+                }
+            }
+        }
+
+        fun fallbackToJpeg() {
+            if (!useH264) return
+            useH264 = false
+            needsKeyFrame = false
+            sentConfig = false
+            synchronized(queueLock) { frameQueue.clear() }
+            forceNextFrame = true
+            sendState()
         }
 
         fun sendState() {
             if (!open) return
             val info = bridge.displayInfo()
             val effective = effectiveFps(requestedFps, info.maxFps)
+            val activeCodec = if (useH264 && !h264Unavailable && bridge.supportsH264()) "h264" else "jpeg"
             sendJson(
                 JSONObject()
                     .put("t", "state")
@@ -641,6 +1050,7 @@ class WebRemoteServer(
                     .put("maxFps", info.maxFps)
                     .put("fps", effective)
                     .put("screenOn", info.screenOn)
+                    .put("codec", activeCodec)
             )
         }
 
@@ -652,6 +1062,17 @@ class WebRemoteServer(
         fun sendDisplayDestroyed() {
             if (!open) return
             sendJson(JSONObject().put("t", "display_destroyed"))
+        }
+
+        fun sendActionResult(action: String, ok: Boolean, message: String) {
+            if (!open) return
+            sendJson(
+                JSONObject()
+                    .put("t", "action_result")
+                    .put("action", action)
+                    .put("ok", ok)
+                    .put("message", message)
+            )
         }
 
         fun releaseControlIfActive() {
@@ -675,12 +1096,46 @@ class WebRemoteServer(
 
         private fun writerLoop() {
             while (open) {
-                val bytes = try {
+                val frame = try {
                     frameQueue.poll(500, TimeUnit.MILLISECONDS)
                 } catch (_: InterruptedException) {
                     break
                 } ?: continue
-                if (!writeFrame(OP_BINARY, bytes)) break
+                val startNs = System.nanoTime()
+                if (!writeFrame(OP_BINARY, frame.bytes)) break
+                val endNs = System.nanoTime()
+                val writeMs = (endNs - startNs) / 1_000_000.0
+                lastFrameSentAtNs = endNs
+                if (clientSupportsAck) {
+                    if (!frame.isConfig) {
+                        inFlightFrames.incrementAndGet()
+                        synchronized(metricsLock) {
+                            sentTimestampsNs.addLast(startNs)
+                            while (sentTimestampsNs.size > 8) sentTimestampsNs.removeFirst()
+                        }
+                    }
+                } else {
+                    updateSmoothedFrameMs(writeMs)
+                }
+            }
+        }
+
+        private fun updateSmoothedFrameMs(sampleMs: Double) {
+            val clamped = sampleMs.coerceIn(1.0, 2000.0)
+            // Faster ramp-down on congestion, gentler recovery to avoid jitter.
+            val alpha = if (clamped > smoothedFrameMs) 0.35 else 0.15
+            smoothedFrameMs = smoothedFrameMs * (1.0 - alpha) + clamped * alpha
+        }
+
+        private fun onFrameAck() {
+            clientSupportsAck = true
+            inFlightFrames.updateAndGet { (it - 1).coerceAtLeast(0) }
+            val sentAt = synchronized(metricsLock) {
+                if (sentTimestampsNs.isNotEmpty()) sentTimestampsNs.removeFirst() else 0L
+            }
+            if (sentAt != 0L) {
+                val rttMs = (System.nanoTime() - sentAt) / 1_000_000.0
+                updateSmoothedFrameMs(rttMs)
             }
         }
 
@@ -830,11 +1285,27 @@ class WebRemoteServer(
             }
             when (message.optString("t")) {
                 "hello" -> {
+                    if (message.optBoolean("ack", false)) {
+                        clientSupportsAck = true
+                    }
+                    applyCodecPreference(message.optString("codec", "jpeg"))
                     if (message.has("fps")) {
                         applyFps(message.opt("fps"))
                     }
                     forceNextFrame = true
                     sendState()
+                }
+                "codec" -> {
+                    applyCodecPreference(message.optString("codec", "jpeg"))
+                    forceNextFrame = true
+                    sendState()
+                }
+                "keyframe" -> {
+                    if (useH264) {
+                        needsKeyFrame = true
+                        requestH264KeyFrame()
+                    }
+                    forceNextFrame = true
                 }
                 "fps" -> {
                     val applied = applyFps(message.opt("fps"))
@@ -860,10 +1331,13 @@ class WebRemoteServer(
                     sendState()
                 }
                 "touch" -> handleTouch(message)
+                "ack" -> onFrameAck()
                 "key" -> {
                     if (!control) return
                     val key = message.optString("key")
-                    if (key.isNotEmpty()) bridge.injectKey(key)
+                    if (key.isNotEmpty()) {
+                        scope.launch { bridge.injectKey(key) }
+                    }
                 }
                 "text" -> {
                     if (!control) return
@@ -884,7 +1358,115 @@ class WebRemoteServer(
                         )
                     }
                 }
+                "list_apps" -> {
+                    scope.launch {
+                        val (topPkg, apps) = bridge.listLaunchableApps()
+                        val arr = JSONArray()
+                        for (app in apps) {
+                            arr.put(
+                                JSONObject()
+                                    .put("pkg", app.packageName)
+                                    .put("label", app.label)
+                                    .put("top", app.isTop)
+                                    .put("system", app.isSystem)
+                            )
+                        }
+                        sendJson(
+                            JSONObject()
+                                .put("t", "apps")
+                                .put("topPackage", topPkg ?: JSONObject.NULL)
+                                .put("apps", arr)
+                        )
+                    }
+                }
+                "launch_app" -> {
+                    val pkg = message.optString("pkg")
+                    if (pkg.isNotEmpty()) {
+                        scope.launch {
+                            val (ok, msg) = bridge.launchAppOnDisplay(pkg)
+                            if (ok) {
+                                forceNextFrame = true
+                                for (client in clients) client.sendState()
+                            }
+                            sendActionResult("launch_app", ok, msg)
+                        }
+                    }
+                }
+                "stop_app", "restart_app" -> {
+                    val action = message.optString("t")
+                    val restart = action == "restart_app"
+                    scope.launch {
+                        val (ok, msg) = bridge.stopOrRestartCurrentApp(restart)
+                        if (ok) forceNextFrame = true
+                        sendActionResult(action, ok, msg)
+                    }
+                }
+                "get_clipboard" -> {
+                    scope.launch {
+                        val (ok, clipText) = bridge.getClipboardText()
+                        sendJson(
+                            JSONObject()
+                                .put("t", "clipboard")
+                                .put("ok", ok)
+                                .put("text", clipText)
+                        )
+                    }
+                }
+                "set_clipboard" -> {
+                    val clipText = message.optString("text", "")
+                    val paste = message.optBoolean("paste", false)
+                    scope.launch {
+                        val (ok, msg) = bridge.setClipboardText(clipText, paste)
+                        if (ok && paste) forceNextFrame = true
+                        sendActionResult("set_clipboard", ok, msg)
+                    }
+                }
+                "rotate_display" -> {
+                    scope.launch {
+                        val (ok, msg) = bridge.rotateVirtualDisplay()
+                        if (ok) {
+                            for (client in clients) {
+                                if (client.useH264) client.needsKeyFrame = true
+                                client.sendState()
+                            }
+                            requestH264KeyFrame()
+                            forceNextFrame = true
+                        }
+                        sendActionResult("rotate_display", ok, msg)
+                    }
+                }
+                "recreate_display" -> {
+                    scope.launch {
+                        val (ok, msg) = bridge.recreateVirtualDisplay()
+                        if (ok) {
+                            for (client in clients) {
+                                if (client.useH264) client.needsKeyFrame = true
+                                client.sendState()
+                            }
+                            requestH264KeyFrame()
+                            forceNextFrame = true
+                        }
+                        sendActionResult("recreate_display", ok, msg)
+                    }
+                }
                 "ping" -> sendJson(JSONObject().put("t", "pong"))
+            }
+        }
+
+        private fun applyCodecPreference(raw: String) {
+            val wantH264 = raw.startsWith("h264", ignoreCase = true)
+            val enable = wantH264 && !h264Unavailable && bridge.supportsH264()
+            if (enable != useH264) {
+                useH264 = enable
+                sentConfig = false
+                needsKeyFrame = enable
+                synchronized(queueLock) { frameQueue.clear() }
+                inFlightFrames.set(0)
+                synchronized(metricsLock) { sentTimestampsNs.clear() }
+            }
+            if (enable) {
+                needsKeyFrame = true
+                requestH264KeyFrame()
             }
         }
 

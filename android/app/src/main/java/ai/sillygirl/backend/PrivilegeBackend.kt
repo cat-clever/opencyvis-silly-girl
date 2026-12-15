@@ -24,6 +24,7 @@ interface PrivilegeBackend {
      */
     fun getTopTaskPackageOnDisplay(displayId: Int, callerPackage: String): String?
     fun moveTaskToDisplay(taskId: Int, targetDisplayId: Int): Boolean
+    fun forceStopPackage(packageName: String): Boolean = false
     fun destroy()
 }
 

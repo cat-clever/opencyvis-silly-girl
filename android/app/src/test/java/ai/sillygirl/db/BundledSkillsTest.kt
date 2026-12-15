@@ -11,7 +11,7 @@ class BundledSkillsTest {
     @Test
     fun shipsBrowserUserInteractionNotifyAndSkillCreator() {
         assertEquals(
-            setOf("browser-use", "user-ask", "user-notify", "skill-creator", "web-remote", "vd-coordinates"),
+            setOf("browser-use", "user-ask", "user-notify", "skill-creator", "web-remote", "dual-proxy", "vd-coordinates"),
             BundledSkills.all.map { it.id }.toSet()
         )
         BundledSkills.all.forEach { assertTrue(BundledSkills.isBundledId(it.id)) }
@@ -121,12 +121,27 @@ class BundledSkillsTest {
     }
 
     @Test
+    fun dualProxySkillCoversControlDebugAndLogs() {
+        val body = SkillRepository.parseSkillMd(
+            BundledSkills.all.first { it.id == BundledSkills.DUAL_PROXY_ID }.content
+        )?.body.orEmpty()
+
+        assertTrue(body.contains("proxy_action"))
+        assertTrue(body.contains("start"))
+        assertTrue(body.contains("stop"))
+        assertTrue(body.contains("pause"))
+        assertTrue(body.contains("enable_debug"))
+        assertTrue(body.contains("get_logs"))
+    }
+
+    @Test
     fun idsAreReservedForBundledSkills() {
         assertTrue(BundledSkills.isBundledId("browser-use"))
         assertTrue(BundledSkills.isBundledId("user-ask"))
         assertTrue(BundledSkills.isBundledId("user-notify"))
         assertTrue(BundledSkills.isBundledId("skill-creator"))
         assertTrue(BundledSkills.isBundledId("web-remote"))
+        assertTrue(BundledSkills.isBundledId("dual-proxy"))
         assertTrue(BundledSkills.isBundledId("vd-coordinates"))
         assertFalse(BundledSkills.isBundledId("my-skill"))
     }

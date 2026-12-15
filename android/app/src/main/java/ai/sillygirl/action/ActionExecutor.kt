@@ -26,7 +26,7 @@ class ActionExecutor(
 ) {
 
     private val inputInjector = InputInjector(context, displayId, displaySize, backend)
-    private val appLauncher = AppLauncher(context, displayId, backend)
+    private val appLauncher = AppLauncher(context, displayId, backend, blacklistedPackages)
     private val launcherPackage: String? by lazy {
         val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
             .addCategory(android.content.Intent.CATEGORY_HOME)

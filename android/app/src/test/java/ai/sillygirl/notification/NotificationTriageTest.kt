@@ -152,6 +152,56 @@ class NotificationTriageTest {
     }
 
     @Test
+    fun `resolveQuickPushChannelFilter maps auto, all, and specific channels`() = runBlocking {
+        assertNull(NotificationTriage.resolveQuickPushChannelFilter(null))
+        assertNull(NotificationTriage.resolveQuickPushChannelFilter(""))
+        assertNull(NotificationTriage.resolveQuickPushChannelFilter(ConfigRepository.NOTIFICATION_IM_CHANNEL_AUTO))
+        assertNull(NotificationTriage.resolveQuickPushChannelFilter(" AUTO "))
+        assertEquals(
+            "all",
+            NotificationTriage.resolveQuickPushChannelFilter(ConfigRepository.NOTIFICATION_IM_CHANNEL_ALL),
+        )
+        assertEquals("feishu", NotificationTriage.resolveQuickPushChannelFilter("Feishu"))
+        assertEquals("dingtalk", NotificationTriage.resolveQuickPushChannelFilter(" dingtalk "))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val config = ConfigRepository(context)
+        config.feishuAllowedOpenId = "ou_123"
+        config.telegramAllowedChatId = "tg_456"
+        config.dingtalkAllowedStaffId = "dt_789"
+
+        val manager = ImChannelManager()
+        manager.register(FakeImChannel("feishu"))
+        manager.register(FakeImChannel("telegram"))
+        manager.register(FakeImChannel("dingtalk"))
+        manager.setActiveChannel("telegram")
+
+        // Configured specific channel overrides the active conversation channel.
+        config.notificationListenerImChannel = "feishu"
+        val feishuFilter = NotificationTriage.resolveQuickPushChannelFilter(config.notificationListenerImChannel)
+        assertEquals(
+            listOf("feishu" to "ou_123"),
+            NotificationTriage.resolveSendTargets(config, manager, feishuFilter),
+        )
+
+        // Configured "all" sends to every paired channel even when one channel is active.
+        config.notificationListenerImChannel = ConfigRepository.NOTIFICATION_IM_CHANNEL_ALL
+        val allFilter = NotificationTriage.resolveQuickPushChannelFilter(config.notificationListenerImChannel)
+        assertEquals(
+            listOf("telegram" to "tg_456", "feishu" to "ou_123", "dingtalk" to "dt_789"),
+            NotificationTriage.resolveSendTargets(config, manager, allFilter),
+        )
+
+        // Configured "auto" follows the active conversation channel.
+        config.notificationListenerImChannel = ConfigRepository.NOTIFICATION_IM_CHANNEL_AUTO
+        val autoFilter = NotificationTriage.resolveQuickPushChannelFilter(config.notificationListenerImChannel)
+        assertEquals(
+            listOf("telegram" to "tg_456"),
+            NotificationTriage.resolveSendTargets(config, manager, autoFilter),
+        )
+    }
+
+    @Test
     fun `buildAgentInstruction includes skills remote im social tools and notify_user`() {
         val event = NotificationEvent(
             packageName = "com.tencent.mm",

@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.IBinder
 import android.util.Log
 import ai.sillygirl.AgentService
@@ -23,7 +25,9 @@ import ai.sillygirl.remoteim.qq.QqChannel
 import ai.sillygirl.remoteim.telegram.TelegramChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -57,6 +61,11 @@ class RemoteImControlService : Service() {
     private lateinit var stringProvider: AndroidImStringProvider
 
     private var agentService: AgentService? = null
+    private var agentBound = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    @Volatile
+    private var lastNetworkHandle: Long? = null
     private val agentConnection = object : android.content.ServiceConnection {
         override fun onServiceConnected(name: android.content.ComponentName?, binder: IBinder?) {
             agentService = (binder as? AgentService.AgentBinder)?.getService()
@@ -102,8 +111,8 @@ class RemoteImControlService : Service() {
             config,
             pairingManager,
             stringProvider,
-            acpRunner = { prompt -> runDirectAcp(prompt) },
             helpProvider = { buildImHelpText() },
+            acpChannelRunner = { channelId, chatId, prompt -> runDirectAcp(channelId, chatId, prompt) },
         )
         channelManager.setRouter(router)
         App.imPairingManager = pairingManager
@@ -132,11 +141,13 @@ class RemoteImControlService : Service() {
         }
 
         // Bind to AgentService
-        bindService(
+        agentBound = bindService(
             Intent(this, AgentService::class.java),
             agentConnection,
             Context.BIND_AUTO_CREATE
         )
+
+        registerNetworkObserver()
 
         // Expose for TestShellService
         App.imChannelManager = channelManager
@@ -144,24 +155,92 @@ class RemoteImControlService : Service() {
     }
 
     override fun onDestroy() {
-        scope.launch {
-            channelManager.stopAll()
+        unregisterNetworkObserver()
+        if (::channelManager.isInitialized) {
+            val mgr = channelManager
+            scope.launch {
+                try {
+                    mgr.stopAll()
+                } finally {
+                    scope.cancel()
+                }
+            }
+        } else {
+            scope.cancel()
         }
-        unbindService(agentConnection)
-        App.imChannelManager = null
+        if (agentBound) {
+            agentBound = false
+            runCatching { unbindService(agentConnection) }
+        }
+        if (::channelManager.isInitialized && App.imChannelManager === channelManager) {
+            App.imChannelManager = null
+        }
         // Keep App.imPairingManager alive: in-memory pairing codes must survive
         // foreground-service restarts (e.g. after credentials change), otherwise
         // the Settings UI and the router end up using different instances.
         super.onDestroy()
     }
 
+    private fun registerNetworkObserver() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val handle = network.networkHandle
+                val prev = lastNetworkHandle
+                lastNetworkHandle = handle
+                if (prev != null && prev != handle && ::channelManager.isInitialized) {
+                    Log.i(TAG, "Default network switched ($prev -> $handle); refreshing IM channels")
+                    channelManager.notifyNetworkChanged()
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (lastNetworkHandle == network.networkHandle) {
+                    // Mark lost so the next onAvailable triggers a clean reconnect even if
+                    // Android reuses or restores the same network type.
+                    lastNetworkHandle = -1L
+                }
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }.onFailure { e ->
+            Log.w(TAG, "Failed to register default network callback: ${e.message}")
+        }
+    }
+
+    private fun unregisterNetworkObserver() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private suspend fun runDirectAcp(prompt: String): String {
+    private suspend fun runDirectAcp(channelId: String, chatId: String, prompt: String): String {
         val server = AcpServerRepository(this).getActiveOrFirst()
             ?: return getString(R.string.acp_no_server_configured)
+        val intervalMs = config.imProgressIntervalSeconds.coerceAtLeast(1) * 1000L
+        val reporter = ImAcpProgressReporter(
+            serverName = server.name,
+            channelId = channelId,
+            intervalMs = intervalMs,
+            sendText = { text -> channelManager.sendText(channelId, chatId, text) },
+            sendTyping = { channelManager.sendTyping(channelId, chatId) },
+        )
         return withContext(Dispatchers.IO) {
-            AcpClient().runTask(server, prompt).summary
+            reporter.start(this)
+            try {
+                AcpClient().runTask(server, prompt) { progress ->
+                    reporter.onProgress(progress)
+                }.summary
+            } finally {
+                withContext(NonCancellable) {
+                    reporter.stop()
+                }
+            }
         }
     }
 

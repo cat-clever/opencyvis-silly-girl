@@ -62,6 +62,7 @@ class AcpConsoleActivity : BaseActivity() {
     private var currentServer: AcpServerConfig? = null
     private var stateJob: Job? = null
     private var eventsJob: Job? = null
+    private var connectJob: Job? = null
     private var activeTurnJob: Job? = null
     private var streamingAgentIndex: Int = -1
     private var streamingThoughtIndex: Int = -1
@@ -176,11 +177,24 @@ class AcpConsoleActivity : BaseActivity() {
             return
         }
 
+        if (AcpSessionStore.matchesConfig(server)) {
+            AcpSessionStore.updateServerMeta(server)
+            val existingSession = AcpSessionStore.session!!
+            attachSessionCollectors(existingSession)
+            adapter.refresh()
+            updateEmptyState()
+            scrollToBottom()
+            launchConnect(existingSession)
+            return
+        }
+
         selectAndConnect(server)
     }
 
     private fun selectAndConnect(server: AcpServerConfig) {
         detachCollectors()
+        connectJob?.cancel()
+        connectJob = null
         activeTurnJob?.cancel()
         activeTurnJob = null
         currentServer = server
@@ -195,10 +209,14 @@ class AcpConsoleActivity : BaseActivity() {
         adapter.refresh()
         updateEmptyState()
         attachSessionCollectors(newSession)
+        launchConnect(newSession)
+    }
 
-        lifecycleScope.launch {
+    private fun launchConnect(session: AcpInteractiveSession) {
+        connectJob?.cancel()
+        connectJob = lifecycleScope.launch {
             try {
-                withContext(Dispatchers.IO) { newSession.connect() }
+                withContext(Dispatchers.IO) { session.connectSerialized() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -228,23 +246,29 @@ class AcpConsoleActivity : BaseActivity() {
     private fun startFreshSession() {
         val active = currentServer ?: return
         val s = AcpSessionStore.session
-        if (s == null || s.state.value == AcpConnectionState.DISCONNECTED) {
+        if (s == null) {
             selectAndConnect(active)
             return
         }
+        connectJob?.cancel()
+        connectJob = null
         if (s.state.value == AcpConnectionState.BUSY) {
             s.cancelCurrentTurn()
         }
+        activeTurnJob?.cancel()
+        activeTurnJob = null
         hidePermissionBar()
         AcpSessionStore.messages.clear()
         adapter.refresh()
         streamingAgentIndex = -1
         streamingThoughtIndex = -1
         updateEmptyState()
-        lifecycleScope.launch {
+        connectJob = lifecycleScope.launch {
             try {
-                withContext(Dispatchers.IO) { s.startNewSession() }
+                withContext(Dispatchers.IO) { s.startNewSessionSerialized() }
                 appendSystemMessage(getString(R.string.acp_session_reset))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 appendSystemMessage(getString(R.string.acp_connect_failed, e.message ?: e.javaClass.simpleName))
             }
@@ -278,10 +302,7 @@ class AcpConsoleActivity : BaseActivity() {
                     AcpSessionStore.replace(active, it)
                     attachSessionCollectors(it)
                 }
-                if (activeSession.state.value == AcpConnectionState.DISCONNECTED) {
-                    withContext(Dispatchers.IO) { activeSession.connect() }
-                }
-                withContext(Dispatchers.IO) { activeSession.sendPrompt(prompt) }
+                withContext(Dispatchers.IO) { activeSession.sendPromptSerialized(prompt) }
             } catch (_: CancellationException) {
                 appendSystemMessage(getString(R.string.acp_turn_cancelled))
             } catch (e: Exception) {

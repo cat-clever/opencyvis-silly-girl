@@ -24,14 +24,18 @@ object AcpSessionStore {
 
     val messages: MutableList<ChatItem> = mutableListOf()
 
-    fun matches(server: AcpServerConfig): Boolean {
+    fun matchesConfig(server: AcpServerConfig): Boolean {
         val current = activeServer ?: return false
         return current.id == server.id &&
             current.url == server.url &&
             current.token == server.token &&
             current.cwd == server.cwd &&
             current.allowSelfSignedCert == server.allowSelfSignedCert &&
-            session != null &&
+            session != null
+    }
+
+    fun matches(server: AcpServerConfig): Boolean {
+        return matchesConfig(server) &&
             session?.state?.value != AcpConnectionState.DISCONNECTED
     }
 

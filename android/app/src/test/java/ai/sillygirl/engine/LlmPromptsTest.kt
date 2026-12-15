@@ -90,6 +90,8 @@ class LlmPromptsTest {
             assertTrue(enPrompt.contains("Passwords"))
             assertTrue(enPrompt.contains("JSON array"))
             assertTrue(enPrompt.contains("installed skills"))
+            assertTrue(enPrompt.contains("default to []"))
+            assertFalse(enPrompt.contains("workflow|other"))
 
             Locale.setDefault(Locale.CHINESE)
             val zhPrompt = LlmPrompts.memoryExtractionSystemPrompt()
@@ -97,6 +99,8 @@ class LlmPromptsTest {
             assertTrue(zhPrompt.contains("密码"))
             assertTrue(zhPrompt.contains("JSON 数组"))
             assertTrue(zhPrompt.contains("已有技能"))
+            assertTrue(zhPrompt.contains("默认输出 []"))
+            assertFalse(zhPrompt.contains("workflow|other"))
         } finally {
             Locale.setDefault(originalLocale)
         }
@@ -142,6 +146,22 @@ class LlmPromptsTest {
         )
         assertTrue(prompt.contains("User: 我住在杭州"))
         assertTrue(prompt.contains("- 默认城市"))
+    }
+
+    @Test
+    fun `memory extraction user prompt embeds known memories with values`() {
+        val prompt = LlmPrompts.memoryExtractionUserPrompt(
+            transcript = "User: 帮我查天气",
+            knownKeys = listOf("默认城市"),
+            knownMemories = listOf(
+                LlmPrompts.MemorySummary(
+                    key = "默认城市",
+                    value = "用户住在杭州",
+                    category = "profile",
+                )
+            ),
+        )
+        assertTrue(prompt.contains("- [profile] 默认城市: 用户住在杭州"))
     }
 
     @Test

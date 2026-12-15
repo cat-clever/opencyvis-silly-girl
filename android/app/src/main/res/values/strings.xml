@@ -195,6 +195,7 @@
     <string name="tool_handoff">User handoff</string>
     <string name="tool_parallel">Parallel tool calls</string>
     <string name="tool_web_remote">Web Remote</string>
+    <string name="tool_proxy">Dual-Protocol Proxy</string>
     <string name="tool_generic">Tool call</string>
     <string name="tool_failed">Failed</string>
     <string name="tool_failed_duration">Failed · %1$s</string>
@@ -822,6 +823,12 @@
     <string name="home_image_only_instruction">Describe what to do with this image</string>
     <string name="home_image_start_only">Images can only be attached when starting a new task</string>
     <string name="home_image_load_failed">Failed to load image</string>
+    <string name="home_cd_pick_file">Attach file</string>
+    <string name="home_cd_remove_file">Remove file</string>
+    <string name="home_file_header">[Attached files]</string>
+    <string name="home_file_only_instruction">Please inspect and read the attached file(s)</string>
+    <string name="home_file_load_failed">Failed to attach file: %1$s</string>
+    <string name="home_file_too_large">File is too large (max 100 MB per file)</string>
     <string name="drawer_search_hint">Search chats</string>
     <string name="drawer_empty_history">No conversations yet</string>
     <string name="drawer_history_today">Today</string>
@@ -927,6 +934,8 @@
     <string name="input_tool_settings_desc">Open app settings</string>
     <string name="input_tool_image">Photo</string>
     <string name="input_tool_image_desc">Choose an image from the gallery</string>
+    <string name="input_tool_file">File</string>
+    <string name="input_tool_file_desc">Pick any file and send its path to the AI</string>
     <string name="input_tool_browser">Browser</string>
     <string name="input_tool_browser_desc">Open the built-in browser (same session as the agent)</string>
     <string name="browser_title">Browser</string>
@@ -1595,6 +1604,25 @@
         <item>quick</item>
         <item>agent</item>
     </string-array>
+    <string name="pref_notification_listener_im_channel_title">Target IM Channel</string>
+    <string-array name="notification_listener_im_channel_entries">
+        <item>Auto (active or all paired)</item>
+        <item>All paired channels</item>
+        <item>Telegram</item>
+        <item>Feishu</item>
+        <item>QQ</item>
+        <item>DingTalk</item>
+    </string-array>
+    <string-array name="notification_listener_im_channel_values">
+        <item>auto</item>
+        <item>all</item>
+        <item>telegram</item>
+        <item>feishu</item>
+        <item>qq</item>
+        <item>dingtalk</item>
+    </string-array>
+    <string name="pref_notification_listener_im_channel_paired_suffix"> (Paired)</string>
+    <string name="pref_notification_listener_im_channel_unpaired_suffix"> (Not paired)</string>
     <string name="pref_notification_listener_need_im_hint">Enable and pair Remote IM (Feishu / Telegram / QQ) to receive forwarded notifications.</string>
 
     <!-- Startup & Background -->
@@ -1650,11 +1678,11 @@
     <!-- Backup & Migration -->
     <string name="pref_category_backup">Backup &amp; Migration</string>
     <string name="pref_export_config_title">Export All Config (Encrypted ZIP)</string>
-    <string name="pref_export_config_summary">Encrypt AI profiles, settings, IM, ACP, Web Remote/FRP, MCP, Soul, skills, memories &amp; routines into a ZIP</string>
+    <string name="pref_export_config_summary">Encrypt AI profiles, settings, IM, ACP, Web Remote/FRP, MCP, Soul, skills, memories, routines &amp; conversations into a ZIP</string>
     <string name="pref_import_config_title">Import Config</string>
     <string name="pref_import_config_summary">Restore all settings from an encrypted ZIP or legacy JSON backup</string>
     <string name="backup_export_dialog_title">Set Encryption Key</string>
-    <string name="backup_export_dialog_message">All configurations (AI, IM, ACP, Web Remote/FRP, MCP, Dual-Protocol Proxy tunnels/nodes/subscriptions, Soul, user skills, memories, routines, etc.) will be encrypted with AES-256-GCM into a ZIP archive. Enter a key or generate a random key and keep it safe — it is required to decrypt on import.</string>
+    <string name="backup_export_dialog_message">All configurations (AI, IM, ACP, Web Remote/FRP, MCP, Dual-Protocol Proxy tunnels/nodes/subscriptions, Soul, user skills, memories, routines, conversations, etc.) will be encrypted with AES-256-GCM into a ZIP archive. Enter a key or generate a random key and keep it safe — it is required to decrypt on import.</string>
     <string name="backup_key_input_hint">Enter encryption key (min 4 chars)</string>
     <string name="backup_generate_random_key">Random Key</string>
     <string name="backup_key_generated_copied">Random key generated and copied to clipboard</string>
@@ -1672,7 +1700,7 @@
     <string name="backup_import_invalid_title">Invalid Backup File</string>
     <string name="backup_import_invalid_message">Could not parse the selected backup file:\n%1$s</string>
     <string name="backup_import_confirm_title">Import Configuration?</string>
-    <string name="backup_import_confirm_message">Exported at: %1$s\nApp version: v%2$s\n\nContents:\n• Settings entries: %3$d\n• AI profiles: %4$d\n• ACP servers: %5$d\n• MCP servers: %6$d\n• Soul files: %7$d\n• Memories: %8$d\n• Routines: %9$d\n• Bookmarks: %10$d\n• User skills: %11$d\n• Dual-Protocol Proxy: %12$d tunnels · %13$d nodes · %14$d subscriptions\n\nImporting will overwrite your current settings. Continue?</string>
+    <string name="backup_import_confirm_message">Exported at: %1$s\nApp version: v%2$s\n\nContents:\n• Settings entries: %3$d\n• AI profiles: %4$d\n• ACP servers: %5$d\n• MCP servers: %6$d\n• Soul files: %7$d\n• Memories: %8$d\n• Routines: %9$d\n• Bookmarks: %10$d\n• User skills: %11$d\n• Dual-Protocol Proxy: %12$d tunnels · %13$d nodes · %14$d subscriptions\n• Conversations: %15$d (%16$d messages)\n\nImporting will overwrite your current settings. Continue?</string>
     <string name="backup_import_confirm_action">Import Now</string>
     <string name="backup_import_success_title">Import Complete</string>
     <string name="backup_import_success_message">All configurations have been restored. If IM, Web Remote/FRP, or scheduled routines were enabled in the backup, restarting the app is recommended to apply background services cleanly.</string>
@@ -1684,6 +1712,7 @@
     <string name="pref_proxy_vpn_summary_off">Disconnected · Manage OpenVPN &amp; Proxy nodes</string>
     <string name="pref_proxy_vpn_summary_connected">Connected · %1$s</string>
     <string name="pref_proxy_vpn_summary_connecting">Connecting…</string>
+    <string name="pref_proxy_vpn_summary_paused">Paused · Tap to resume</string>
     <string name="pref_proxy_vpn_summary_error">Error: %1$s</string>
 
     <string name="proxy_dashboard_title">Dual-Protocol Proxy</string>
@@ -1695,8 +1724,10 @@
     <string name="proxy_status_disconnected">Disconnected</string>
     <string name="proxy_status_connecting">Connecting…</string>
     <string name="proxy_status_connected">Connected</string>
+    <string name="proxy_status_paused">Paused</string>
     <string name="proxy_status_error">Connection Error</string>
     <string name="proxy_action_connect">Connect</string>
+    <string name="proxy_action_resume">Resume</string>
     <string name="proxy_action_disconnect">Disconnect</string>
     <string name="proxy_action_manage">Manage</string>
     <string name="proxy_action_preview_yaml">Preview YAML</string>

@@ -493,6 +493,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
         val scopePref = findPreference<ListPreference>("notification_listener_scope")
         val appsPref = findPreference<Preference>("notification_listener_apps")
         val modePref = findPreference<ListPreference>("notification_listener_mode")
+        val imChannelPref = findPreference<ListPreference>("notification_listener_im_channel")
         val rulePref = findPreference<EditTextPreference>("notification_listener_rule")
 
         enabledPref?.setOnPreferenceChangeListener { _, newValue ->
@@ -544,6 +545,15 @@ class SettingsFragment : PreferenceFragmentCompat() {
         modePref?.setOnPreferenceChangeListener { _, newValue ->
             val modeValue = newValue as String
             config.notificationListenerMode = modeValue
+            refreshNotificationListenerSummary(modeOverride = modeValue)
+            true
+        }
+
+        imChannelPref?.value = config.notificationListenerImChannel
+        imChannelPref?.setOnPreferenceChangeListener { _, newValue ->
+            val channelValue = newValue as String
+            config.notificationListenerImChannel = channelValue
+            refreshNotificationListenerSummary(imChannelOverride = channelValue)
             true
         }
 
@@ -612,10 +622,14 @@ class SettingsFragment : PreferenceFragmentCompat() {
     private fun refreshNotificationListenerSummary(
         enabledOverride: Boolean? = null,
         scopeOverride: String? = null,
+        modeOverride: String? = null,
+        imChannelOverride: String? = null,
     ) {
         val ctx = context ?: return
         val enabled = enabledOverride ?: config.notificationListenerEnabled
         val scopeValue = scopeOverride ?: config.notificationListenerScope
+        val modeValue = modeOverride ?: config.notificationListenerMode
+        val imChannelValue = imChannelOverride ?: config.notificationListenerImChannel
         val hasPerm = NotificationMonitorService.isNotificationAccessGranted(ctx)
         val selectedPkgs = config.notificationListenerPackages
 
@@ -630,6 +644,34 @@ class SettingsFragment : PreferenceFragmentCompat() {
             selectedPkgs,
             getString(R.string.pref_notification_listener_apps_empty),
         )
+
+        val imChannelPref = findPreference<ListPreference>("notification_listener_im_channel")
+        imChannelPref?.isVisible = modeValue != ConfigRepository.NOTIFICATION_MODE_AGENT
+        if (imChannelPref != null) {
+            val baseEntries = resources.getStringArray(R.array.notification_listener_im_channel_entries)
+            val values = resources.getStringArray(R.array.notification_listener_im_channel_values)
+            val pairedSuffix = getString(R.string.pref_notification_listener_im_channel_paired_suffix)
+            val unpairedSuffix = getString(R.string.pref_notification_listener_im_channel_unpaired_suffix)
+            val displayEntries = Array<CharSequence>(values.size) { idx ->
+                val ch = values[idx]
+                val base = baseEntries.getOrElse(idx) { ch }
+                if (ch in imChannelIds) {
+                    base + if (pairingManager.isPaired(ch)) pairedSuffix else unpairedSuffix
+                } else {
+                    base
+                }
+            }
+            val selectedValue = if (imChannelValue in values) {
+                imChannelValue
+            } else {
+                ConfigRepository.NOTIFICATION_IM_CHANNEL_AUTO
+            }
+            val selectedIdx = values.indexOf(selectedValue).coerceAtLeast(0)
+            imChannelPref.entries = displayEntries
+            imChannelPref.entryValues = values
+            imChannelPref.value = selectedValue
+            imChannelPref.summary = displayEntries.getOrElse(selectedIdx) { selectedValue }
+        }
 
         val rulePref = findPreference<EditTextPreference>("notification_listener_rule")
         val rule = config.notificationListenerRule.trim()
@@ -2424,6 +2466,8 @@ class SettingsFragment : PreferenceFragmentCompat() {
             summary.internalTunnelsCount,
             summary.proxyNodesCount,
             summary.proxySubscriptionsCount,
+            summary.conversationsCount,
+            summary.messagesCount,
         )
 
         AlertDialog.Builder(ctx)
@@ -2629,6 +2673,8 @@ class SettingsFragment : PreferenceFragmentCompat() {
             }
             ai.sillygirl.proxy.VpnConnectionState.CONNECTING ->
                 getString(R.string.pref_proxy_vpn_summary_connecting)
+            ai.sillygirl.proxy.VpnConnectionState.PAUSED ->
+                getString(R.string.pref_proxy_vpn_summary_paused)
             ai.sillygirl.proxy.VpnConnectionState.ERROR ->
                 getString(R.string.pref_proxy_vpn_summary_error, status.errorMessage ?: "Unknown")
             ai.sillygirl.proxy.VpnConnectionState.DISCONNECTED ->

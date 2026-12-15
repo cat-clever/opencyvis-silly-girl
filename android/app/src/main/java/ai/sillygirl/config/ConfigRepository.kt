@@ -28,7 +28,7 @@ class ConfigRepository(context: Context) {
         private const val KEY_IM_REASONING_EFFORT = "im_reasoning_effort"
         private const val KEY_IM_PERMISSION_MODE = "im_permission_mode"
         private const val KEY_IM_SESSION_MODE = "im_session_mode"
-        private const val KEY_IM_LAST_CONV_PREFIX = "im_last_conv_"
+        internal const val KEY_IM_LAST_CONV_PREFIX = "im_last_conv_"
         const val IM_SESSION_CONTINUE = "continue"
         const val IM_SESSION_NEW = "new"
         private const val KEY_CHAT_STEP_SCREENSHOTS = "chat_step_screenshots_enabled"
@@ -78,12 +78,15 @@ class ConfigRepository(context: Context) {
         private const val KEY_NOTIFICATION_LISTENER_PACKAGES = "notification_listener_packages"
         private const val KEY_NOTIFICATION_LISTENER_RULE = "notification_listener_rule"
         private const val KEY_NOTIFICATION_LISTENER_MODE = "notification_listener_mode"
+        private const val KEY_NOTIFICATION_LISTENER_IM_CHANNEL = "notification_listener_im_channel"
         private const val KEY_AUTO_START_ON_BOOT = "auto_start_on_boot"
 
         const val NOTIFICATION_SCOPE_ALL = "all"
         const val NOTIFICATION_SCOPE_SELECTED = "selected"
         const val NOTIFICATION_MODE_QUICK = "quick"
         const val NOTIFICATION_MODE_AGENT = "agent"
+        const val NOTIFICATION_IM_CHANNEL_AUTO = "auto"
+        const val NOTIFICATION_IM_CHANNEL_ALL = "all"
 
         const val THEME_MODE_SYSTEM = "system"
         const val THEME_MODE_LIGHT = "light"
@@ -660,6 +663,17 @@ class ConfigRepository(context: Context) {
         get() = prefs.getString(KEY_NOTIFICATION_LISTENER_MODE, NOTIFICATION_MODE_QUICK)
             ?: NOTIFICATION_MODE_QUICK
         set(value) = prefs.edit().putString(KEY_NOTIFICATION_LISTENER_MODE, value).apply()
+
+    var notificationListenerImChannel: String
+        get() = prefs.getString(KEY_NOTIFICATION_LISTENER_IM_CHANNEL, NOTIFICATION_IM_CHANNEL_AUTO)
+            ?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            ?: NOTIFICATION_IM_CHANNEL_AUTO
+        set(value) = prefs.edit()
+            .putString(
+                KEY_NOTIFICATION_LISTENER_IM_CHANNEL,
+                value.trim().lowercase().ifEmpty { NOTIFICATION_IM_CHANNEL_AUTO },
+            )
+            .apply()
 
     private fun intPreference(key: String, default: Int, min: Int, max: Int): Int {
         val raw = try {

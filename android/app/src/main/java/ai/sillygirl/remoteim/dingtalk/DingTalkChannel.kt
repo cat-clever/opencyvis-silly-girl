@@ -120,6 +120,10 @@ class DingTalkChannel(
         sessions.clear()
     }
 
+    override fun onNetworkChanged() {
+        wsClient?.onNetworkChanged()
+    }
+
     override suspend fun sendText(
         chatId: String,
         text: String,

@@ -152,6 +152,8 @@ class AgentEngine(
     private val onNotifyUser: (suspend (title: String, message: String, highPriority: Boolean) -> String)? = null,
     /** Controls the Web Remote Desktop server (enable/disable/status) and returns (ok, detail). */
     private val onWebRemoteControl: (suspend (action: String) -> Pair<Boolean, String>)? = null,
+    /** Controls the Dual-Protocol Proxy VPN (start/stop/pause/debug/logs/etc.) and returns (ok, detail). */
+    private val onProxyControl: (suspend (action: Map<String, Any?>) -> Pair<Boolean, String>)? = null,
 ) {
 
     companion object {
@@ -281,6 +283,7 @@ class AgentEngine(
             sendRemoteImRunner = onSendRemoteIm,
             notifyUserRunner = onNotifyUser,
             webRemoteRunner = onWebRemoteControl,
+            proxyRunner = onProxyControl,
             acpRunner = { definition, task ->
                 val serverId = ai.sillygirl.acp.AcpServerConfig.serverIdFromDelegationId(definition.id)
                 val ctx = App.appContext ?: App.agentService
@@ -777,6 +780,7 @@ class AgentEngine(
                 if (!browserContextActive && blacklistedPackages.isNotEmpty()) {
                     val displayId = virtualDisplayManager?.displayId ?: 0
                     val topPkg = VdAccessibilityService.getTopPackageOnDisplay(displayId)
+                        ?: virtualDisplayManager?.getTopTaskPackageOnDisplay(displayId)
                     if (topPkg != null && topPkg in blacklistedPackages) {
                         Log.i(TAG, "Blacklist gate: protected app $topPkg active at step $step")
                         val reason = "Protected app ($topPkg) is active. Returning control to user."
@@ -1574,6 +1578,29 @@ class AgentEngine(
                             ok,
                             statusMsg,
                             totalMsWeb,
+                            false,
+                            debugInfo,
+                        )
+                    )
+                    delay(200)
+                    continue
+                }
+
+                if (actionType == "proxy") {
+                    val execStart = System.currentTimeMillis()
+                    val (ok, statusMsg) = executeProxy(resultData)
+                    val execMs = System.currentTimeMillis() - execStart
+                    val totalMsProxy = System.currentTimeMillis() - stepStartTime
+                    recordToolInvocation("proxy", ok, execMs)
+                    pendingActionFeedback = statusMsg
+                    _stepResults.emit(
+                        StepResult(
+                            step,
+                            "proxy",
+                            thought,
+                            ok,
+                            statusMsg,
+                            totalMsProxy,
                             false,
                             debugInfo,
                         )
@@ -2628,7 +2655,7 @@ class AgentEngine(
      */
     private fun isParallelSafeAction(action: Map<String, Any?>): Boolean {
         return when (action["action_type"] as? String) {
-            "shell", "note", "remember", "memory", "send_remote_im", "notify_user", "web_remote", "acp" -> true
+            "shell", "note", "remember", "memory", "send_remote_im", "notify_user", "web_remote", "proxy", "acp" -> true
             "delegate" -> subAgentRunner != null &&
                 subAgentConfig.delegationEnabled &&
                 agentDepth < subAgentConfig.maxDepth
@@ -2706,6 +2733,7 @@ class AgentEngine(
             "send_remote_im" -> executeSendRemoteIm(action)
             "notify_user" -> executeNotifyUser(action)
             "web_remote" -> executeWebRemote(action).second
+            "proxy" -> executeProxy(action).second
             else -> ""
         }
     }
@@ -2828,6 +2856,19 @@ class AgentEngine(
         } catch (e: Exception) {
             Log.e(TAG, "web_remote failed", e)
             false to "Failed to control web remote: ${e.message}"
+        }
+    }
+
+    private suspend fun executeProxy(action: Map<String, Any?>): Pair<Boolean, String> {
+        val controller = onProxyControl
+            ?: return false to "Dual-protocol proxy control is not configured."
+        return try {
+            controller(action)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "proxy failed", e)
+            false to "Failed to control dual-protocol proxy: ${e.message}"
         }
     }
 

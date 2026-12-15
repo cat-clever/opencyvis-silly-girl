@@ -3,8 +3,12 @@ package ai.sillygirl.acp
 import ai.sillygirl.config.SubAgentConfig
 import ai.sillygirl.engine.SubAgentResult
 import ai.sillygirl.engine.SubAgentRunner
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -192,5 +196,59 @@ class AcpModuleTest {
         assertTrue(strictClient === AcpClient.defaultHttpClient())
         assertFalse(strictClient === selfSignedClient)
         assertTrue(selfSignedClient === AcpClient.httpClientFor(selfSignedServer))
+    }
+
+    @Test
+    fun `AcpInteractiveSession connectSerialized waits for per-server mutex and resets state on cancel`() = runBlocking {
+        val url = "ws://127.0.0.1:19999/acp-mutex-test"
+        val server = AcpServerConfig(
+            id = "srv-mutex",
+            name = "Test",
+            url = url,
+        )
+        val session = AcpInteractiveSession(server)
+        val mutex = AcpClient.mutexFor(url)
+
+        mutex.withLock {
+            val connectJob = launch {
+                session.connectSerialized()
+            }
+            // Wait briefly for connectSerialized to enter CONNECTING and suspend on the mutex
+            var enteredConnecting = false
+            for (i in 0 until 50) {
+                if (session.state.value == AcpConnectionState.CONNECTING) {
+                    enteredConnecting = true
+                    break
+                }
+                delay(10)
+            }
+            assertTrue(enteredConnecting)
+            // Must still be waiting on the mutex (not completed/failed)
+            assertTrue(connectJob.isActive)
+
+            // Cancelling while waiting on the mutex resets state back to DISCONNECTED
+            connectJob.cancelAndJoin()
+            assertEquals(AcpConnectionState.DISCONNECTED, session.state.value)
+        }
+    }
+
+    @Test
+    fun `AcpSessionStore matchesConfig stays true when session is disconnected`() {
+        val server = AcpServerConfig(
+            id = "srv-store",
+            name = "Store Test",
+            url = "ws://127.0.0.1:19998/acp",
+        )
+        try {
+            val session = AcpInteractiveSession(server)
+            AcpSessionStore.replace(server, session)
+            assertTrue(AcpSessionStore.matchesConfig(server))
+            assertFalse(AcpSessionStore.matches(server))
+
+            val other = server.copy(url = "ws://127.0.0.1:19997/acp")
+            assertFalse(AcpSessionStore.matchesConfig(other))
+        } finally {
+            AcpSessionStore.clear()
+        }
     }
 }

@@ -5,8 +5,11 @@ import ai.sillygirl.backend.PrivilegeBackend
 import ai.sillygirl.backend.SystemBackend
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.ColorSpace
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -15,6 +18,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 
 data class TaskSnapshot(
@@ -87,8 +91,15 @@ class VirtualDisplayManager(
     private var createdWidth = DEFAULT_WIDTH
     private var createdHeight = DEFAULT_HEIGHT
 
-    private val cacheLock = Any()
+    private val cacheLock = Object()
     private var cachedBitmap: Bitmap? = null
+
+    private val encodeLock = Any()
+    private var encodeScratchBitmap: Bitmap? = null
+    private var encodeScratchCanvas: Canvas? = null
+    private val encodeScalePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val encodeDstRect = Rect()
+    private val encodeScratchStream = ByteArrayOutputStream(64 * 1024)
 
     /**
      * Incremented on every frame delivered by the ImageReader listener.
@@ -98,6 +109,24 @@ class VirtualDisplayManager(
     private var frameGeneration = 0L
 
     fun currentFrameGeneration(): Long = frameGeneration
+
+    /**
+     * Block until [frameGeneration] advances past [lastGeneration] or [timeoutMs] elapses.
+     * Returns the current [frameGeneration].
+     */
+    fun waitForNextFrame(lastGeneration: Long, timeoutMs: Long): Long {
+        if (timeoutMs <= 0L || frameGeneration != lastGeneration) return frameGeneration
+        synchronized(cacheLock) {
+            if (frameGeneration == lastGeneration && virtualDisplay != null) {
+                try {
+                    cacheLock.wait(timeoutMs)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+            return frameGeneration
+        }
+    }
 
     /**
      * The display ID of the virtual display, or -1 if not created.
@@ -342,6 +371,7 @@ class VirtualDisplayManager(
                         old = cachedBitmap
                         cachedBitmap = bmp
                         frameGeneration++
+                        cacheLock.notifyAll()
                     }
                     old?.recycle()
                 }
@@ -477,6 +507,65 @@ class VirtualDisplayManager(
         }
     }
 
+    /**
+     * Render [cachedBitmap] directly into a caller-provided consumer (e.g. H.264
+     * encoder hardware input surface) under [cacheLock] with zero intermediate Bitmap copy.
+     * Returns the rendered [frameGeneration], or null if no frame is available or [render] failed.
+     */
+    fun renderLatestFrameTo(render: (Bitmap) -> Boolean): Long? {
+        synchronized(cacheLock) {
+            val src = cachedBitmap ?: return null
+            if (src.isRecycled) return null
+            return if (render(src)) frameGeneration else null
+        }
+    }
+
+    /**
+     * Fast path for streaming: scales/copies [cachedBitmap] directly into a
+     * reusable RGB_565 scratch bitmap under [cacheLock], then JPEG-encodes
+     * outside [cacheLock] so the ImageReader callback is never blocked by
+     * compression. Eliminates per-frame full-res Bitmap allocation and GC churn.
+     */
+    fun encodeLatestFrameJpeg(maxWidth: Int, quality: Int): Pair<ByteArray, Long>? {
+        synchronized(encodeLock) {
+            val targetBitmap: Bitmap
+            val generation: Long
+            synchronized(cacheLock) {
+                val src = cachedBitmap ?: return null
+                if (src.isRecycled) return null
+                val srcW = src.width
+                val srcH = src.height
+                if (srcW <= 0 || srcH <= 0) return null
+
+                val dstW: Int
+                val dstH: Int
+                if (maxWidth > 0 && srcW > maxWidth) {
+                    dstW = maxWidth
+                    dstH = (srcH * (maxWidth.toFloat() / srcW)).toInt().coerceAtLeast(1)
+                } else {
+                    dstW = srcW
+                    dstH = srcH
+                }
+
+                var scratch = encodeScratchBitmap
+                if (scratch == null || scratch.isRecycled || scratch.width != dstW || scratch.height != dstH) {
+                    scratch?.recycle()
+                    scratch = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.RGB_565)
+                    encodeScratchBitmap = scratch
+                    encodeScratchCanvas = Canvas(scratch)
+                }
+                encodeDstRect.set(0, 0, dstW, dstH)
+                encodeScratchCanvas!!.drawBitmap(src, null, encodeDstRect, encodeScalePaint)
+                targetBitmap = scratch
+                generation = frameGeneration
+            }
+
+            encodeScratchStream.reset()
+            targetBitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), encodeScratchStream)
+            return encodeScratchStream.toByteArray() to generation
+        }
+    }
+
     private fun imageToBitmap(image: Image): Bitmap? {
         try {
             val hardwareBuffer = image.hardwareBuffer
@@ -570,6 +659,12 @@ class VirtualDisplayManager(
         synchronized(cacheLock) {
             cachedBitmap?.recycle()
             cachedBitmap = null
+            cacheLock.notifyAll()
+        }
+        synchronized(encodeLock) {
+            encodeScratchBitmap?.recycle()
+            encodeScratchBitmap = null
+            encodeScratchCanvas = null
         }
         Log.i(TAG, "Virtual display destroyed")
     }

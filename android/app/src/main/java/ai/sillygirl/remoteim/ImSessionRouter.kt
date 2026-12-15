@@ -15,6 +15,7 @@ class ImSessionRouter(
     private val stringProvider: ImStringProvider,
     private val acpRunner: (suspend (String) -> String)? = null,
     private val helpProvider: (suspend () -> String)? = null,
+    private val acpChannelRunner: (suspend (channelId: String, chatId: String, prompt: String) -> String)? = null,
 ) {
     companion object {
         private const val TAG = "ImSessionRouter"
@@ -83,8 +84,9 @@ class ImSessionRouter(
             slash != null && slash.token.equals("acp", ignoreCase = true) -> {
                 val reply = when {
                     slash.rest.isBlank() -> stringProvider.acpUsage()
-                    acpRunner == null -> stringProvider.acpNotConfigured()
-                    else -> acpRunner.invoke(slash.rest)
+                    acpChannelRunner != null -> acpChannelRunner.invoke(channel.channelId, msg.chatId, slash.rest)
+                    acpRunner != null -> acpRunner.invoke(slash.rest)
+                    else -> stringProvider.acpNotConfigured()
                 }
                 manager.sendText(channel.channelId, msg.chatId, reply)
             }

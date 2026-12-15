@@ -2,8 +2,14 @@ package ai.sillygirl.config
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import ai.sillygirl.db.AppDatabase
 import ai.sillygirl.db.BundledSkills
+import ai.sillygirl.db.ChatMessageEntity
+import ai.sillygirl.db.ConversationEntity
+import ai.sillygirl.ui.MessageType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -237,5 +243,167 @@ class ConfigBackupManagerTest {
         assertTrue(restored.isSuccess)
         assertEquals("sk-top-secret-key-999", prefs.getString("api_key", null))
         assertEquals("frp-super-secret", prefs.getString("web_remote_frp_token", null))
+    }
+
+    @Test
+    fun roundTrip_preservesConversationsMessagesAndRemapsImChannelId() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = AppDatabase.getInstance(context)
+        val chatDao = db.chatDao()
+        val configRepo = ConfigRepository(context)
+
+        val (localConvId, tgConvId) = withContext(Dispatchers.IO) {
+            // Start clean
+            for (existing in chatDao.getAllConversations()) {
+                chatDao.deleteConversation(existing.id)
+            }
+
+            val localId = chatDao.insertConversation(
+                ConversationEntity(
+                    title = "Check weather in Shanghai",
+                    status = "completed",
+                    createdAt = 1_700_000_000_000L,
+                    updatedAt = 1_700_000_050_000L,
+                    pinned = true,
+                    metricsJson = """{"inputTokens":120,"outputTokens":45}""",
+                    source = ConversationEntity.SOURCE_LOCAL,
+                )
+            )
+            chatDao.insertMessages(
+                listOf(
+                    ChatMessageEntity(
+                        conversationId = localId,
+                        type = MessageType.USER_INPUT.name,
+                        text = "Check weather in Shanghai",
+                        timestamp = 1_700_000_001_000L,
+                        source = ConversationEntity.SOURCE_LOCAL,
+                    ),
+                    ChatMessageEntity(
+                        conversationId = localId,
+                        type = MessageType.AGENT_SCREENSHOT.name,
+                        text = "",
+                        timestamp = 1_700_000_002_000L,
+                        source = ConversationEntity.SOURCE_LOCAL,
+                        imagePath = "/data/user/0/ai.sillygirl/files/chat_media/$localId/step_1.jpg",
+                    ),
+                    ChatMessageEntity(
+                        conversationId = localId,
+                        type = MessageType.AGENT_RESULT.name,
+                        text = "Sunny, 24°C.",
+                        timestamp = 1_700_000_003_000L,
+                        source = ConversationEntity.SOURCE_LOCAL,
+                    ),
+                )
+            )
+
+            val tgId = chatDao.insertConversation(
+                ConversationEntity(
+                    title = "Telegram task",
+                    status = "running",
+                    createdAt = 1_700_000_100_000L,
+                    updatedAt = 1_700_000_150_000L,
+                    pinned = false,
+                    metricsJson = null,
+                    source = ConversationEntity.SOURCE_TELEGRAM,
+                )
+            )
+            chatDao.insertMessage(
+                ChatMessageEntity(
+                    conversationId = tgId,
+                    type = MessageType.USER_INPUT.name,
+                    text = "Ping from TG",
+                    timestamp = 1_700_000_101_000L,
+                    source = ConversationEntity.SOURCE_TELEGRAM,
+                    remoteChatId = "tg-chat-42",
+                )
+            )
+            localId to tgId
+        }
+        assertTrue(localConvId > 0L)
+        configRepo.setImChannelConversationId("telegram", tgConvId)
+
+        // Export including database
+        val backupJson = ConfigBackupManager.exportToJson(context, includeDatabase = true)
+
+        // Inspect summary: 2 conversations, 3 text messages (empty AGENT_SCREENSHOT excluded)
+        val summary = ConfigBackupManager.inspectBackup(backupJson).getOrThrow()
+        assertEquals(2, summary.conversationsCount)
+        assertEquals(3, summary.messagesCount)
+
+        // Wipe conversations and insert a placeholder row so imported rows get new IDs
+        withContext(Dispatchers.IO) {
+            for (existing in chatDao.getAllConversations()) {
+                chatDao.deleteConversation(existing.id)
+            }
+            val placeholderId = chatDao.insertConversation(
+                ConversationEntity(
+                    title = "Pre-existing on target device",
+                    status = "completed",
+                    createdAt = 1_600_000_000_000L,
+                    updatedAt = 1_600_000_000_000L,
+                    source = ConversationEntity.SOURCE_LOCAL,
+                )
+            )
+            chatDao.deleteConversation(placeholderId)
+        }
+
+        // Import
+        val importResult = ConfigBackupManager.importFromJson(
+            context,
+            backupJson,
+            includeDatabase = true,
+            applyRuntimeEffects = false,
+        )
+        assertTrue("Import should succeed: ${importResult.exceptionOrNull()}", importResult.isSuccess)
+
+        val (restoredLocal, localMsgs, restoredTg, tgMsgs) = withContext(Dispatchers.IO) {
+            val restoredConvs = chatDao.getAllConversations()
+            assertEquals(2, restoredConvs.size)
+            val local = restoredConvs.first { it.title == "Check weather in Shanghai" }
+            val tg = restoredConvs.first { it.title == "Telegram task" }
+            listOf(local, chatDao.getMessages(local.id), tg, chatDao.getMessages(tg.id))
+        }
+        @Suppress("UNCHECKED_CAST")
+        val localConv = restoredLocal as ConversationEntity
+        @Suppress("UNCHECKED_CAST")
+        val localMessages = localMsgs as List<ChatMessageEntity>
+        @Suppress("UNCHECKED_CAST")
+        val tgConv = restoredTg as ConversationEntity
+        @Suppress("UNCHECKED_CAST")
+        val tgMessages = tgMsgs as List<ChatMessageEntity>
+
+        assertTrue(localConv.pinned)
+        assertEquals("completed", localConv.status)
+        assertEquals("""{"inputTokens":120,"outputTokens":45}""", localConv.metricsJson)
+        assertEquals(ConversationEntity.SOURCE_LOCAL, localConv.source)
+        assertEquals(2, localMessages.size)
+        assertEquals(MessageType.USER_INPUT.name, localMessages[0].type)
+        assertEquals("Check weather in Shanghai", localMessages[0].text)
+        assertEquals(MessageType.AGENT_RESULT.name, localMessages[1].type)
+        assertEquals("Sunny, 24°C.", localMessages[1].text)
+        assertEquals(null, localMessages[1].imagePath)
+
+        assertFalse(tgConv.pinned)
+        assertEquals("stopped", tgConv.status) // "running" normalized to "stopped"
+        assertEquals(ConversationEntity.SOURCE_TELEGRAM, tgConv.source)
+        assertEquals(1, tgMessages.size)
+        assertEquals("tg-chat-42", tgMessages[0].remoteChatId)
+
+        // IM channel conversation ID should be remapped to the new restored Telegram conversation ID
+        assertEquals(tgConv.id, configRepo.getImChannelConversationId("telegram"))
+
+        // Re-importing the same backup must be idempotent (no duplicate conversations or messages)
+        val reimportResult = ConfigBackupManager.importFromJson(
+            context,
+            backupJson,
+            includeDatabase = true,
+            applyRuntimeEffects = false,
+        )
+        assertTrue(reimportResult.isSuccess)
+        withContext(Dispatchers.IO) {
+            assertEquals(2, chatDao.getAllConversations().size)
+            assertEquals(2, chatDao.getMessages(localConv.id).size)
+            assertEquals(1, chatDao.getMessages(tgConv.id).size)
+        }
     }
 }

@@ -80,14 +80,9 @@ class PrivilegedService : IPrivilegedService.Stub() {
 
     override fun captureScreen(displayId: Int, maxWidth: Int, quality: Int): SharedMemory? {
         checkCaller()
-        Log.d(TAG, "captureScreen: displayId=$displayId, vdDisplayId=$vdDisplayId, hasImageReader=${vdImageReader != null}")
         val jpeg = if (displayId == vdDisplayId && vdImageReader != null) {
-            val ir = captureFromImageReader(maxWidth, quality)
-            if (ir != null) Log.d(TAG, "captureScreen: got ${ir.size} bytes from ImageReader")
-            else Log.d(TAG, "captureScreen: ImageReader returned null, falling back to CaptureOps")
-            ir
+            captureFromImageReader(maxWidth, quality)
         } else {
-            Log.d(TAG, "captureScreen: displayId mismatch or no ImageReader, using CaptureOps")
             null
         } ?: CaptureOps.captureScreen(displayId, maxWidth, quality) ?: return null
         val shm = SharedMemory.create("screenshot", jpeg.size)
@@ -104,20 +99,23 @@ class PrivilegedService : IPrivilegedService.Stub() {
     }
 
     private fun captureFromImageReader(maxWidth: Int, quality: Int): ByteArray? {
-        // Prefer mirror VD's cached Bitmap — encoded to JPEG on demand at the
-        // requested maxWidth/quality instead of re-encoding every 60fps frame.
-        val mirrorJpeg = synchronized(mirrorBitmapLock) {
+        // Prefer mirror VD's cached Bitmap — scale into an RGB_565 snapshot under
+        // mirrorBitmapLock and compress outside the lock so the mirror ImageReader
+        // callback is never blocked by JPEG encoding and cachedMirrorBitmap is never recycled.
+        val mirrorSnapshot = synchronized(mirrorBitmapLock) {
             val bmp = cachedMirrorBitmap
             if (bmp != null && !bmp.isRecycled) {
-                Log.d(TAG, "captureFromImageReader: mirror frame ${bmp.width}x${bmp.height}")
-                bitmapToJpeg(bmp, maxWidth, quality)
+                scaleBitmapToRgb565(bmp, maxWidth)
             } else {
                 null
             }
         }
-        if (mirrorJpeg != null) {
-            Log.d(TAG, "captureFromImageReader: using mirror frame (${mirrorJpeg.size} bytes)")
-            return mirrorJpeg
+        if (mirrorSnapshot != null) {
+            return try {
+                compressToJpeg(mirrorSnapshot, quality)
+            } finally {
+                mirrorSnapshot.recycle()
+            }
         }
 
         // Fallback: main VD's ImageReader (works when surface is not on SurfaceView)
@@ -126,8 +124,11 @@ class PrivilegedService : IPrivilegedService.Stub() {
         if (image != null) {
             try {
                 val bitmap = imageToBitmap(image) ?: return cachedVdFrame
-                val jpeg = bitmapToJpeg(bitmap, maxWidth, quality)
-                bitmap.recycle()
+                val jpeg = try {
+                    bitmapToJpeg(bitmap, maxWidth, quality)
+                } finally {
+                    bitmap.recycle()
+                }
                 cachedVdFrame = jpeg
                 return jpeg
             } finally {
@@ -164,16 +165,36 @@ class PrivilegedService : IPrivilegedService.Stub() {
         } else bitmap
     }
 
-    private fun bitmapToJpeg(bitmap: android.graphics.Bitmap, maxWidth: Int, quality: Int): ByteArray {
-        val scaled = if (maxWidth > 0 && bitmap.width > maxWidth) {
-            val r = maxWidth.toFloat() / bitmap.width
-            android.graphics.Bitmap.createScaledBitmap(bitmap, maxWidth, (bitmap.height * r).toInt(), true)
-                .also { if (it !== bitmap) bitmap.recycle() }
-        } else bitmap
-        val out = java.io.ByteArrayOutputStream()
-        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
-        if (scaled !== bitmap) scaled.recycle()
+    private fun scaleBitmapToRgb565(bitmap: android.graphics.Bitmap, maxWidth: Int): android.graphics.Bitmap {
+        val dstW: Int
+        val dstH: Int
+        if (maxWidth > 0 && bitmap.width > maxWidth) {
+            dstW = maxWidth
+            dstH = (bitmap.height * (maxWidth.toFloat() / bitmap.width)).toInt().coerceAtLeast(1)
+        } else {
+            dstW = bitmap.width
+            dstH = bitmap.height
+        }
+        val out = android.graphics.Bitmap.createBitmap(dstW, dstH, android.graphics.Bitmap.Config.RGB_565)
+        val canvas = android.graphics.Canvas(out)
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(bitmap, null, android.graphics.Rect(0, 0, dstW, dstH), paint)
+        return out
+    }
+
+    private fun compressToJpeg(bitmap: android.graphics.Bitmap, quality: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream(32 * 1024)
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), out)
         return out.toByteArray()
+    }
+
+    private fun bitmapToJpeg(bitmap: android.graphics.Bitmap, maxWidth: Int, quality: Int): ByteArray {
+        val scaled = scaleBitmapToRgb565(bitmap, maxWidth)
+        return try {
+            compressToJpeg(scaled, quality)
+        } finally {
+            scaled.recycle()
+        }
     }
 
     // ── Virtual Display (via IDisplayManager hidden API) ──

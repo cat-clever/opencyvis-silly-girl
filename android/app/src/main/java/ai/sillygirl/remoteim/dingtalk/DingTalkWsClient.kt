@@ -50,11 +50,16 @@ class DingTalkWsClient(
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected
 
+    private val reconnectLock = Any()
+
     @Volatile
     private var webSocket: WebSocket? = null
 
     @Volatile
     private var reconnectJob: Job? = null
+
+    @Volatile
+    private var connectJob: Job? = null
 
     @Volatile
     private var running = false
@@ -106,21 +111,53 @@ class DingTalkWsClient(
         if (running) return
         running = true
         backoffIndex = 0
-        scope.launch { connectInternal() }
+        launchConnect()
     }
 
     fun disconnect() {
         running = false
         connectionGeneration++
-        reconnectJob?.cancel()
-        reconnectJob = null
-        try {
-            webSocket?.close(1000, "disconnect")
-        } catch (_: Exception) {
-            // ignore
+        synchronized(reconnectLock) {
+            reconnectJob?.cancel()
+            reconnectJob = null
         }
+        connectJob?.cancel()
+        connectJob = null
+        val ws = webSocket
         webSocket = null
+        if (ws != null) {
+            runCatching { ws.close(1000, "disconnect") }
+            runCatching { ws.cancel() }
+        }
         _connected.value = false
+    }
+
+    fun onNetworkChanged() {
+        if (!running) return
+        Log.i(TAG, "Network changed; resetting DingTalk Stream connection")
+        backoffIndex = 0
+        _connected.value = false
+        synchronized(reconnectLock) {
+            reconnectJob?.cancel()
+            reconnectJob = null
+        }
+        connectJob?.cancel()
+        connectJob = null
+        connectionGeneration++
+        val ws = webSocket
+        webSocket = null
+        if (ws != null) {
+            runCatching { ws.cancel() }
+        }
+        ai.sillygirl.network.HttpClientProvider.resetConnections()
+        launchConnect()
+    }
+
+    private fun launchConnect() {
+        connectJob?.cancel()
+        connectJob = scope.launch {
+            connectInternal()
+        }
     }
 
     private suspend fun connectInternal() {
@@ -232,15 +269,25 @@ class DingTalkWsClient(
 
     private fun scheduleReconnect() {
         if (!running) return
-        if (reconnectJob?.isActive == true) return
+        synchronized(reconnectLock) {
+            if (reconnectJob?.isActive == true) return
 
-        val delayMs = BACKOFF_MS[backoffIndex.coerceAtMost(BACKOFF_MS.lastIndex)]
-        if (backoffIndex < BACKOFF_MS.lastIndex) backoffIndex++
+            val delayMs = BACKOFF_MS[backoffIndex.coerceAtMost(BACKOFF_MS.lastIndex)]
+            if (backoffIndex < BACKOFF_MS.lastIndex) backoffIndex++
 
-        Log.i(TAG, "Reconnecting DingTalk Stream in ${delayMs}ms")
-        reconnectJob = scope.launch {
-            delay(delayMs)
-            if (running) connectInternal()
+            Log.i(TAG, "Reconnecting DingTalk Stream in ${delayMs}ms")
+            reconnectJob = scope.launch {
+                try {
+                    delay(delayMs)
+                } finally {
+                    synchronized(reconnectLock) {
+                        if (reconnectJob === coroutineContext[Job]) {
+                            reconnectJob = null
+                        }
+                    }
+                }
+                if (running) launchConnect()
+            }
         }
     }
 }

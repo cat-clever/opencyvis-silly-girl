@@ -277,4 +277,85 @@ class AutoMemoryExtractorTest {
             )
         )
     }
+
+    // ── shouldExtract ───────────────────────────────────────────────────────
+
+    @Test
+    fun `shouldExtract skips empty, user-less, and trivial single-turn transcripts`() {
+        assertFalse(AutoMemoryExtractor.shouldExtract(""))
+        assertFalse(AutoMemoryExtractor.shouldExtract("Task result: 已完成操作"))
+        assertFalse(AutoMemoryExtractor.shouldExtract("User: 嗯"))
+        assertFalse(AutoMemoryExtractor.shouldExtract("User: 你好！\nTask result: 你好，有什么可以帮你？"))
+        assertFalse(AutoMemoryExtractor.shouldExtract("User: thank you!\nTask result: You're welcome."))
+        assertFalse(AutoMemoryExtractor.shouldExtract("User: 现在几点？\nTask result: 14:30"))
+        assertFalse(AutoMemoryExtractor.shouldExtract("User: what time is it?\nTask result: 2:30 PM"))
+        assertFalse(AutoMemoryExtractor.shouldExtract("User: 算了"))
+    }
+
+    @Test
+    fun `shouldExtract allows durable single-turn statements and multi-turn Q&A`() {
+        assertTrue(AutoMemoryExtractor.shouldExtract("User: 我住在杭州"))
+        assertTrue(AutoMemoryExtractor.shouldExtract("User: 以后点外卖都用美团"))
+        assertTrue(
+            AutoMemoryExtractor.shouldExtract(
+                "Assistant question: 以后默认用摄氏度吗？\nUser: 好的"
+            )
+        )
+    }
+
+    // ── category & transient log filtering ──────────────────────────────────
+
+    @Test
+    fun `rejects non-durable categories and normalizes valid categories`() {
+        val raw = """
+            [
+              {"key":"临时聊天","value":"用户今天问了天气","category":"other"},
+              {"key":"临时任务","value":"帮用户查了路线","category":"temporary"},
+              {"key":"中文杂项","value":"随口聊了一句","category":"其他"},
+              {"key":"外卖偏好","value":"用户习惯用美团点外卖","category":"PREFERENCE"}
+            ]
+        """.trimIndent()
+
+        val result = AutoMemoryExtractor.parseCandidates(raw)
+
+        assertEquals(1, result.size)
+        assertEquals("外卖偏好", result[0].key)
+        assertEquals("preference", result[0].category)
+    }
+
+    @Test
+    fun `rejects transient task log values`() {
+        val raw = """
+            [
+              {"key":"咖啡订单","value":"已下单：美式咖啡","category":"workflow"},
+              {"key":"天气查询","value":"查询结果：明天杭州22度","category":"profile"},
+              {"key":"点咖啡方式","value":"始终用瑞幸小程序点少冰美式","category":"workflow"}
+            ]
+        """.trimIndent()
+
+        val result = AutoMemoryExtractor.parseCandidates(raw)
+
+        assertEquals(1, result.size)
+        assertEquals("点咖啡方式", result[0].key)
+    }
+
+    // ── isDuplicateOfExisting ───────────────────────────────────────────────
+
+    @Test
+    fun `detects normalized duplicates against existing memories`() {
+        val existing = listOf("始终使用美团点外卖。", "用户住在杭州")
+
+        assertTrue(
+            AutoMemoryExtractor.isDuplicateOfExisting(
+                ExtractedMemory("外卖软件", "始终使用美团点外卖", "preference"),
+                existing,
+            )
+        )
+        assertFalse(
+            AutoMemoryExtractor.isDuplicateOfExisting(
+                ExtractedMemory("点咖啡偏好", "喜欢少冰美式", "preference"),
+                existing,
+            )
+        )
+    }
 }

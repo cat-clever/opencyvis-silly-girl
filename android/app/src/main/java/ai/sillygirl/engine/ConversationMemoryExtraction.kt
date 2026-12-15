@@ -24,7 +24,7 @@ object ConversationMemoryExtraction {
         withContext(Dispatchers.IO) {
             val messages = ChatHistoryRepository(context).getMessages(conversationId)
             val transcript = AutoMemoryExtractor.buildTranscript(messages)
-            if (transcript.length < 8) return@withContext emptyList()
+            if (!AutoMemoryExtractor.shouldExtract(transcript)) return@withContext emptyList()
 
             val config = ConfigRepository(context)
             val client = LLMClientFactory.create(

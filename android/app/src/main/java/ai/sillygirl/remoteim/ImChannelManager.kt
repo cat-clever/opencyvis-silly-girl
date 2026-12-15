@@ -84,6 +84,9 @@ class ImChannelManager {
             }
         }
 
+        // Evict stale pooled connections & refresh VPN proxy cache before starting fresh channel.
+        ai.sillygirl.network.HttpClientProvider.resetConnections()
+
         return try {
             fresh.start()
             Log.i(TAG, "Restarted channel: $channelId")
@@ -111,6 +114,18 @@ class ImChannelManager {
                 ch.stop()
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to stop ${ch.channelId}", e)
+            }
+        }
+    }
+
+    /** Notify all running channels that the active network changed so they drop zombie sockets. */
+    fun notifyNetworkChanged() {
+        ai.sillygirl.network.HttpClientProvider.resetConnections()
+        channels.values.forEach { ch ->
+            try {
+                ch.onNetworkChanged()
+            } catch (e: Exception) {
+                Log.w(TAG, "onNetworkChanged failed for ${ch.channelId}", e)
             }
         }
     }

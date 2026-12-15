@@ -14,12 +14,12 @@ object ToolSchema {
         "tap", "open_app", "list_apps", "swipe", "key_event", "type_text", "wait",
         "finish", "fail", "ask_user", "handoff_user", "note", "remember", "memory",
         "save_routine", "shell", "load_skill", "browser_use", "delegate", "acp",
-        "send_remote_im", "notify_user", "web_remote",
+        "send_remote_im", "notify_user", "web_remote", "proxy",
     )
 
     private val SUB_AGENT_ACTIONS = listOf(
         "shell", "note", "remember", "memory", "finish", "fail", "delegate", "acp",
-        "send_remote_im", "notify_user", "web_remote",
+        "send_remote_im", "notify_user", "web_remote", "proxy",
     )
 
     fun phoneActionTool(mode: Mode = Mode.MAIN): JSONObject {
@@ -230,6 +230,47 @@ object ToolSchema {
                             put("status")
                         })
                         put("description", LlmPrompts.paramDescription("web_remote_action"))
+                    })
+                    put("proxy_action", JSONObject().apply {
+                        put("type", "string")
+                        put("enum", JSONArray().apply {
+                            put("status")
+                            put("start")
+                            put("stop")
+                            put("pause")
+                            put("resume")
+                            put("reload")
+                            put("enable_debug")
+                            put("disable_debug")
+                            put("get_logs")
+                            put("clear_logs")
+                            put("list_profiles")
+                            put("select_group")
+                            put("set_routing_mode")
+                            put("test_delay")
+                        })
+                        put("description", LlmPrompts.paramDescription("proxy_action"))
+                    })
+                    put("proxy_log_lines", JSONObject().apply {
+                        put("type", "integer")
+                        put("description", LlmPrompts.paramDescription("proxy_log_lines"))
+                    })
+                    put("proxy_group", JSONObject().apply {
+                        put("type", "string")
+                        put("description", LlmPrompts.paramDescription("proxy_group"))
+                    })
+                    put("proxy_node", JSONObject().apply {
+                        put("type", "string")
+                        put("description", LlmPrompts.paramDescription("proxy_node"))
+                    })
+                    put("proxy_routing_mode", JSONObject().apply {
+                        put("type", "string")
+                        put("enum", JSONArray().apply {
+                            put("parallel")
+                            put("chain_ovpn_over_proxy")
+                            put("chain_proxy_over_ovpn")
+                        })
+                        put("description", LlmPrompts.paramDescription("proxy_routing_mode"))
                     })
                     put("routine_name", JSONObject().apply {
                         put("type", "string")

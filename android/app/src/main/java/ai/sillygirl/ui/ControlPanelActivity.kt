@@ -32,6 +32,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -58,6 +59,7 @@ import ai.sillygirl.config.PermissionMode
 import ai.sillygirl.config.ReasoningEffort
 import ai.sillygirl.db.AppDatabase
 import ai.sillygirl.db.ChatHistoryRepository
+import ai.sillygirl.storage.ChatFileAttachmentManager
 import ai.sillygirl.db.RoutineEntity
 import ai.sillygirl.db.RoutineDao
 import ai.sillygirl.db.SkillEntity
@@ -115,6 +117,12 @@ class ControlPanelActivity : BaseActivity() {
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             uri?.let { loadPickedImage(it) }
         }
+    private val pickFileLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (!uris.isNullOrEmpty()) {
+                loadPickedFiles(uris)
+            }
+        }
     private var agentService: AgentService? = null
     private var bound = false
     private var setupLaunched = false
@@ -146,9 +154,12 @@ class ControlPanelActivity : BaseActivity() {
     private lateinit var editInput: EditText
     private lateinit var btnSend: ImageButton
     private lateinit var btnVoiceInput: ImageButton
+    private lateinit var btnPickFile: ImageButton
     private lateinit var btnPickImage: ImageButton
     private lateinit var imagePreviewContainer: LinearLayout
     private lateinit var imagePreview: ImageView
+    private lateinit var filePreviewScroll: HorizontalScrollView
+    private lateinit var filePreviewContainer: LinearLayout
     private lateinit var seekReasoningEffort: SeekBar
     private lateinit var textReasoningEffort: TextView
     private lateinit var textPermissionMode: TextView
@@ -166,6 +177,8 @@ class ControlPanelActivity : BaseActivity() {
     private var permissionOverrideTouched = false
     /** Base64 JPEG of the image attached to the next message, if any. */
     private var pendingImageBase64: String? = null
+    /** Files copied to `/var/sillygirl/shared/uploads` waiting to be sent with the next message. */
+    private val pendingFiles = mutableListOf<ChatFileAttachmentManager.AttachedFile>()
     private lateinit var btnViewOp: Button
     private lateinit var btnStop: Button
     private lateinit var btnNewChat: ImageButton
@@ -427,9 +440,12 @@ class ControlPanelActivity : BaseActivity() {
         btnViewOp = findViewById(R.id.btn_view_operation)
         btnStop = findViewById(R.id.btn_stop)
         btnNewChat = findViewById(R.id.btn_new_chat)
+        btnPickFile = findViewById(R.id.btn_pick_file)
         btnPickImage = findViewById(R.id.btn_pick_image)
         imagePreviewContainer = findViewById(R.id.image_preview_container)
         imagePreview = findViewById(R.id.image_preview)
+        filePreviewScroll = findViewById(R.id.file_preview_scroll)
+        filePreviewContainer = findViewById(R.id.file_preview_container)
         seekReasoningEffort = findViewById(R.id.seek_reasoning_effort)
         textReasoningEffort = findViewById(R.id.text_reasoning_effort)
         textPermissionMode = findViewById(R.id.btn_permission_mode)
@@ -466,6 +482,7 @@ class ControlPanelActivity : BaseActivity() {
                 onComposerTextChanged(s?.toString().orEmpty())
             }
         })
+        btnPickFile.setOnClickListener { pickFileLauncher.launch(arrayOf("*/*")) }
         btnPickImage.setOnClickListener { pickImageLauncher.launch("image/*") }
         findViewById<ImageButton>(R.id.btn_remove_image).setOnClickListener {
             clearPendingImage()
@@ -559,10 +576,11 @@ class ControlPanelActivity : BaseActivity() {
             dismissFloatingMenu()
             val text = editInput.text.toString().trim()
             val imageBase64 = pendingImageBase64
-            if (text.isEmpty() && imageBase64 == null) return@setOnClickListener
+            val attachedFiles = pendingFiles.toList()
+            if (text.isEmpty() && imageBase64 == null && attachedFiles.isEmpty()) return@setOnClickListener
 
             // Claude-style built-in commands can also be typed and sent.
-            if (imageBase64 == null && text.isNotEmpty() && handleTypedCommand(text)) {
+            if (imageBase64 == null && attachedFiles.isEmpty() && text.isNotEmpty() && handleTypedCommand(text)) {
                 scrollChatToBottom()
                 return@setOnClickListener
             }
@@ -573,6 +591,17 @@ class ControlPanelActivity : BaseActivity() {
                 return@setOnClickListener
             }
 
+            val composedText = if (attachedFiles.isNotEmpty()) {
+                ChatFileAttachmentManager.buildMessageWithAttachments(
+                    userText = text,
+                    files = attachedFiles,
+                    headerLabel = getString(R.string.home_file_header),
+                    filesOnlyInstruction = getString(R.string.home_file_only_instruction),
+                )
+            } else {
+                text
+            }
+
             val currentState = service.stateFlow?.value
             when (currentState) {
                 is AgentState.WaitingForUser -> {
@@ -581,9 +610,10 @@ class ControlPanelActivity : BaseActivity() {
                         return@setOnClickListener
                     }
                     chatAdapter.markAllQuestionsAnswered()
-                    chatAdapter.addMessage(ChatMessage(MessageType.USER_ANSWER, text))
-                    service.submitUserResponse(text)
+                    chatAdapter.addMessage(ChatMessage(MessageType.USER_ANSWER, composedText))
+                    service.submitUserResponse(composedText)
                     editInput.text.clear()
+                    clearPendingFiles(deleteFiles = false)
                     editInput.hint = getString(R.string.supplement_hint)
                 }
                 is AgentState.Running, is AgentState.Paused, is AgentState.WaitingForHandoff -> {
@@ -591,9 +621,10 @@ class ControlPanelActivity : BaseActivity() {
                         Toast.makeText(this, R.string.home_image_start_only, Toast.LENGTH_SHORT).show()
                         return@setOnClickListener
                     }
-                    chatAdapter.addMessage(ChatMessage(MessageType.USER_SUPPLEMENT, getString(R.string.supplement_prefix, text)))
-                    service.submitUserSupplement(text)
+                    chatAdapter.addMessage(ChatMessage(MessageType.USER_SUPPLEMENT, getString(R.string.supplement_prefix, composedText)))
+                    service.submitUserSupplement(composedText)
                     editInput.text.clear()
+                    clearPendingFiles(deleteFiles = false)
                     editInput.hint = getString(R.string.supplement_hint)
                 }
                 else -> {
@@ -625,9 +656,10 @@ class ControlPanelActivity : BaseActivity() {
                             .setNegativeButton(R.string.routine_ai_dismiss_btn, null)
                             .show()
                     }
-                    val instruction = text.ifEmpty { getString(R.string.home_image_only_instruction) }
+                    val instruction = composedText.ifEmpty { getString(R.string.home_image_only_instruction) }
+                    val displayText = if (attachedFiles.isNotEmpty()) composedText else text
                     chatAdapter.addMessage(
-                        ChatMessage(MessageType.USER_INPUT, text, imageBase64 = imageBase64)
+                        ChatMessage(MessageType.USER_INPUT, displayText, imageBase64 = imageBase64)
                     )
                     ensureServiceStarted()
                     lastInstruction = instruction
@@ -635,6 +667,7 @@ class ControlPanelActivity : BaseActivity() {
                     service.startAgent(instruction, conversationId, imageBase64)
                     editInput.text.clear()
                     clearPendingImage()
+                    clearPendingFiles(deleteFiles = false)
                     btnViewOp.visibility = View.GONE
                     btnStop.visibility = View.VISIBLE
                     actionButtons.visibility = View.VISIBLE
@@ -2025,6 +2058,7 @@ class ControlPanelActivity : BaseActivity() {
         chatAdapter.clear()
         editInput.text.clear()
         clearPendingImage()
+        clearPendingFiles(deleteFiles = true)
         editInput.hint = getString(R.string.home_input_hint)
         actionButtons.visibility = View.GONE
         refreshIdleHeader()
@@ -2471,7 +2505,12 @@ class ControlPanelActivity : BaseActivity() {
                 token = getString(R.string.input_tool_image),
                 subtitle = getString(R.string.input_tool_image_desc),
                 iconRes = R.drawable.ic_image,
-            ) { pickImageLauncher.launch("image/*") }
+            ) { pickImageLauncher.launch("image/*") },
+            FloatingRow(
+                token = getString(R.string.input_tool_file),
+                subtitle = getString(R.string.input_tool_file_desc),
+                iconRes = R.drawable.ic_attach_file,
+            ) { pickFileLauncher.launch(arrayOf("*/*")) },
         )
         if (isBrowserSkillEnabled()) {
             rows += FloatingRow(
@@ -3070,6 +3109,113 @@ class ControlPanelActivity : BaseActivity() {
         pendingImageBase64 = null
         imagePreview.setImageDrawable(null)
         imagePreviewContainer.visibility = View.GONE
+    }
+
+    private fun loadPickedFiles(uris: List<Uri>) {
+        scope.launch {
+            val loaded = mutableListOf<ChatFileAttachmentManager.AttachedFile>()
+            var firstError: Throwable? = null
+            withContext(Dispatchers.IO) {
+                for (uri in uris) {
+                    val res = ChatFileAttachmentManager.importFromUri(this@ControlPanelActivity, uri)
+                    res.onSuccess { loaded += it }
+                        .onFailure { if (firstError == null) firstError = it }
+                }
+            }
+            withContext(Dispatchers.Main) {
+                if (loaded.isNotEmpty()) {
+                    pendingFiles.addAll(loaded)
+                    renderPendingFileChips()
+                }
+                firstError?.let { err ->
+                    val msg = if (err is ChatFileAttachmentManager.FileTooLargeException) {
+                        getString(R.string.home_file_too_large)
+                    } else {
+                        getString(R.string.home_file_load_failed, err.message ?: err.javaClass.simpleName)
+                    }
+                    Toast.makeText(this@ControlPanelActivity, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun renderPendingFileChips() {
+        filePreviewContainer.removeAllViews()
+        if (pendingFiles.isEmpty()) {
+            filePreviewScroll.visibility = View.GONE
+            return
+        }
+        val onSurface = ContextCompat.getColor(this, R.color.home_on_surface)
+        val onVariant = ContextCompat.getColor(this, R.color.home_on_surface_variant)
+
+        pendingFiles.forEachIndexed { index, file ->
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_home_reasoning_chip)
+                setPadding(dp(10), dp(6), dp(6), dp(6))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    if (index > 0) marginStart = dp(8)
+                }
+            }
+
+            val icon = ImageView(this).apply {
+                setImageResource(R.drawable.ic_attach_file)
+                imageTintList = ColorStateList.valueOf(onVariant)
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
+            }
+
+            val label = TextView(this).apply {
+                text = "${file.displayName} · ${ChatFileAttachmentManager.formatSize(file.sizeBytes)}"
+                setTextColor(onSurface)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.MIDDLE
+                maxWidth = dp(200)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginStart = dp(6)
+                    marginEnd = dp(4)
+                }
+            }
+
+            val removeBtn = ImageButton(this).apply {
+                setImageResource(R.drawable.ic_close)
+                imageTintList = ColorStateList.valueOf(onVariant)
+                setBackgroundResource(R.drawable.bg_home_icon_circle)
+                contentDescription = getString(R.string.home_cd_remove_file)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+                setOnClickListener {
+                    pendingFiles.remove(file)
+                    ChatFileAttachmentManager.deleteStagedFile(file)
+                    renderPendingFileChips()
+                }
+            }
+
+            chip.addView(icon)
+            chip.addView(label)
+            chip.addView(removeBtn)
+            filePreviewContainer.addView(chip)
+        }
+        filePreviewScroll.visibility = View.VISIBLE
+    }
+
+    private fun clearPendingFiles(deleteFiles: Boolean) {
+        if (deleteFiles) {
+            for (file in pendingFiles) {
+                ChatFileAttachmentManager.deleteStagedFile(file)
+            }
+        }
+        pendingFiles.clear()
+        filePreviewContainer.removeAllViews()
+        filePreviewScroll.visibility = View.GONE
     }
 
     private fun hideRoutines() {

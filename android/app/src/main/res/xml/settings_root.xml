@@ -766,6 +766,14 @@
                 android:entryValues="@array/notification_listener_mode_values"
                 android:defaultValue="quick" />
 
+            <ListPreference
+                android:icon="@drawable/ic_settings_chat"
+                android:key="notification_listener_im_channel"
+                android:title="@string/pref_notification_listener_im_channel_title"
+                android:entries="@array/notification_listener_im_channel_entries"
+                android:entryValues="@array/notification_listener_im_channel_values"
+                android:defaultValue="auto" />
+
             <EditTextPreference
                 android:icon="@drawable/ic_settings_bulb"
                 android:key="notification_listener_rule"

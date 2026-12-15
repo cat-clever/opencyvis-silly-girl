@@ -23,6 +23,8 @@ import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.GZIPInputStream
 
 /**
  * Protocol-level tests for the hand-rolled HTTP/WebSocket server. These run on
@@ -119,8 +121,10 @@ class WebRemoteServerTest {
         val page = httpGet("http://127.0.0.1:$port/")
         assertNotNull(page)
         assertTrue("index should be the web remote page", page!!.contains("<title>傻妞</title>"))
-        assertTrue("index should include input menu button", page.contains(">输入</button>"))
-        assertTrue("index should include input menu items", page.contains("id=\"inputMenu\"") && page.contains("id=\"inputOptionAndroidIme\""))
+        assertTrue("index should include action menu button", page.contains(">菜单</button>") && page.contains("id=\"actionMenu\""))
+        assertTrue("index should include direct compose input", page.contains("id=\"compose\"") && page.contains("id=\"composeInput\""))
+        assertTrue("index should not include removed Android keyboard menu or power/backspace buttons", !page.contains("id=\"inputOptionAndroidIme\"") && !page.contains("id=\"btnPower\"") && !page.contains("id=\"btnBackspace\""))
+        assertTrue("index should include gesture and wheel settings modal", page.contains("id=\"settingsModal\"") && page.contains("id=\"settingHomeDouble\"") && page.contains("id=\"settingHomeLong\""))
     }
 
     @Test
@@ -470,6 +474,132 @@ class WebRemoteServerTest {
         assertNotNull("second wake_takeover should not press power", secondReply)
         assertEquals(listOf("power"), bridge.injectedKeys.toList())
         assertEquals(true, bridge.screenOn)
+
+        ws.close(1000, "done")
+        client.dispatcher.executorService.shutdown()
+        client.connectionPool.evictAll()
+    }
+
+    @Test
+    fun `serves gzip-compressed index page when client accepts gzip`() {
+        val port = startServer()
+
+        val plainConn = URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection
+        plainConn.setRequestProperty("Accept-Encoding", "identity")
+        val plainBytes = plainConn.inputStream.use { it.readBytes() }
+        plainConn.disconnect()
+
+        val gzipConn = URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection
+        gzipConn.setRequestProperty("Accept-Encoding", "gzip, deflate")
+        assertEquals(200, gzipConn.responseCode)
+        assertEquals("gzip", gzipConn.getHeaderField("Content-Encoding"))
+        val compressedBytes = gzipConn.inputStream.use { it.readBytes() }
+        gzipConn.disconnect()
+
+        assertTrue(
+            "gzip payload (${compressedBytes.size}) should be much smaller than plain (${plainBytes.size})",
+            compressedBytes.size * 2 < plainBytes.size
+        )
+        val decompressed = GZIPInputStream(compressedBytes.inputStream()).use { it.readBytes() }
+        assertArrayEquals("decompressed HTML should match plain HTML", plainBytes, decompressed)
+    }
+
+    @Test
+    fun `streams frames smoothly with ack flow control`() {
+        val gen = AtomicLong(1L)
+        val bridge = object : WebRemoteBridge {
+            override fun displayInfo() = WebDisplayInfo(7, 1080, 2400, "idle", "CHAT", 60, true)
+            override fun currentFrameGeneration(): Long = gen.get()
+            override fun captureFrame(maxWidth: Int, quality: Int): WebCapturedFrame {
+                val g = gen.get()
+                return WebCapturedFrame(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), g.toByte(), 0xFF.toByte(), 0xD9.toByte()), g)
+            }
+            override fun injectTouch(action: Int, x: Float, y: Float, downTime: Long) = true
+            override fun injectKey(name: String) = true
+            override suspend fun injectText(text: String) = true
+            override fun setControlActive(active: Boolean) {}
+        }
+        val port = startServer(bridge)
+        val client = OkHttpClient.Builder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+        val binaries = LinkedBlockingQueue<ByteArray>()
+        val opened = CountDownLatch(1)
+
+        val ws = client.newWebSocket(
+            Request.Builder().url("ws://127.0.0.1:$port/ws?token=$TOKEN").build(),
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    opened.countDown()
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    binaries.offer(bytes.toByteArray())
+                }
+            }
+        )
+        assertTrue("websocket should open", opened.await(5, TimeUnit.SECONDS))
+        ws.send("""{"t":"hello","fps":60,"ack":true}""")
+
+        val first = binaries.poll(5, TimeUnit.SECONDS)
+        assertNotNull("expected first frame", first)
+        ws.send("""{"t":"ack"}""")
+
+        gen.incrementAndGet()
+        val second = binaries.poll(5, TimeUnit.SECONDS)
+        assertNotNull("expected second frame after ack", second)
+        assertEquals(2.toByte(), second!![2])
+
+        ws.close(1000, "done")
+        client.dispatcher.executorService.shutdown()
+        client.connectionPool.evictAll()
+    }
+
+    @Test
+    fun `packs H264 binary packet header and aligns encoder dimensions`() {
+        val (w1, h1) = H264StreamEncoder.resolveDimensions(1080, 2400)
+        assertEquals(720, w1)
+        assertEquals(0, w1 % 16)
+        assertEquals(0, h1 % 16)
+
+        val (w2, h2) = H264StreamEncoder.resolveDimensions(540, 1170)
+        assertEquals(528, w2)
+        assertEquals(1168, h2)
+
+        val payload = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x65, 0x88.toByte())
+        val ptsUs = 0x0102030405060708L
+        val packet = WebRemoteServer.packH264Packet(
+            H264EncodedFrame(isConfig = false, isKeyFrame = true, ptsUs = ptsUs, data = payload)
+        )
+        assertEquals(WebRemoteServer.H264_HEADER_BYTES + payload.size, packet.size)
+        assertEquals(WebRemoteServer.H264_MAGIC_0, packet[0])
+        assertEquals(WebRemoteServer.H264_MAGIC_1, packet[1])
+        assertEquals(WebRemoteServer.H264_FLAG_KEYFRAME.toByte(), packet[2])
+        assertEquals(0x01.toByte(), packet[4])
+        assertEquals(0x08.toByte(), packet[11])
+        assertArrayEquals(payload, packet.copyOfRange(WebRemoteServer.H264_HEADER_BYTES, packet.size))
+    }
+
+    @Test
+    fun `falls back to jpeg codec in state when bridge does not support H264`() {
+        val port = startServer(FakeBridge())
+        val client = OkHttpClient.Builder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+        val messages = LinkedBlockingQueue<String>()
+
+        val ws = client.newWebSocket(
+            Request.Builder().url("ws://127.0.0.1:$port/ws?token=$TOKEN").build(),
+            object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    messages.offer(text)
+                }
+            }
+        )
+        ws.send("""{"t":"hello","codec":"h264-webcodecs","ack":true}""")
+        val state = awaitMessage(messages) { it.contains("\"t\":\"state\"") }
+        assertNotNull(state)
+        assertTrue("state should fall back to codec=jpeg: $state", state!!.contains("\"codec\":\"jpeg\""))
 
         ws.close(1000, "done")
         client.dispatcher.executorService.shutdown()

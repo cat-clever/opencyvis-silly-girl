@@ -1,6 +1,7 @@
 package ai.sillygirl.remoteim.qq
 
 import android.util.Log
+import ai.sillygirl.network.HttpClientProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -10,7 +11,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -26,13 +26,30 @@ import java.util.concurrent.TimeUnit
  * Identify (op 2) or Resume (op 6) -> heartbeat (op 1) until closed.
  * All events are text JSON frames.
  */
-class QqWsClient(
-    private val api: QqOpenApi,
-    private val onMessage: suspend (QqInbound) -> Unit
+class QqWsClient internal constructor(
+    private val tokenProvider: suspend (forceRefresh: Boolean) -> String,
+    private val gatewayUrlProvider: suspend () -> String,
+    private val onMessage: suspend (QqInbound) -> Unit,
+    private val socketFactory: (String, WebSocketListener) -> WebSocket,
+    private val backoffMs: LongArray = BACKOFF_MS,
+    private val handshakeTimeoutMs: Long = HANDSHAKE_TIMEOUT_MS,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val onResetConnections: () -> Unit = { HttpClientProvider.resetConnections() }
 ) {
+    constructor(
+        api: QqOpenApi,
+        onMessage: suspend (QqInbound) -> Unit
+    ) : this(
+        tokenProvider = { forceRefresh -> api.getAccessToken(forceRefresh) },
+        gatewayUrlProvider = { api.getGatewayUrl() },
+        onMessage = onMessage,
+        socketFactory = defaultSocketFactory()
+    )
+
     companion object {
         private const val TAG = "QqWsClient"
         private const val DEDUP_CAPACITY = 128
+        private const val HANDSHAKE_TIMEOUT_MS = 20_000L
         private val BACKOFF_MS = longArrayOf(2_000, 5_000, 10_000, 30_000, 60_000)
 
         /** Close codes that must not be retried. */
@@ -41,16 +58,22 @@ class QqWsClient(
         )
 
         /** Close codes that require a fresh Identify (session is no longer valid). */
-        private val SESSION_RESET_CODES = setOf(4006, 4007)
+        private val SESSION_RESET_CODES = setOf(4004, 4006, 4007, 4009)
+
+        private fun defaultSocketFactory(): (String, WebSocketListener) -> WebSocket {
+            val client = HttpClientProvider.newBuilder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .pingInterval(25, TimeUnit.SECONDS)
+                .build()
+            return { url, listener ->
+                client.newWebSocket(Request.Builder().url(url).build(), listener)
+            }
+        }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    private val client = ai.sillygirl.network.HttpClientProvider.newBuilder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val reconnectLock = Any()
 
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected
@@ -62,7 +85,13 @@ class QqWsClient(
     private var heartbeatJob: Job? = null
 
     @Volatile
+    private var handshakeTimeoutJob: Job? = null
+
+    @Volatile
     private var reconnectJob: Job? = null
+
+    @Volatile
+    private var connectJob: Job? = null
 
     @Volatile
     private var running = false
@@ -74,10 +103,16 @@ class QqWsClient(
     private var currentToken: String = ""
 
     @Volatile
+    private var forceTokenRefresh = false
+
+    @Volatile
     private var sessionId: String? = null
 
     @Volatile
     private var lastSeq: Long? = null
+
+    @Volatile
+    private var attemptingResume = false
 
     @Volatile
     private var heartbeatIntervalMs: Long = 45_000L
@@ -131,38 +166,85 @@ class QqWsClient(
         running = true
         fatal = false
         backoffIndex = 0
-        scope.launch { connectInternal() }
+        launchConnect()
     }
 
     fun disconnect() {
         running = false
         connectionGeneration++
         stopHeartbeat()
-        reconnectJob?.cancel()
-        reconnectJob = null
-        try {
-            webSocket?.close(1000, "disconnect")
-        } catch (_: Exception) {
-            // ignore
+        stopHandshakeTimeout()
+        synchronized(reconnectLock) {
+            reconnectJob?.cancel()
+            reconnectJob = null
         }
+        connectJob?.cancel()
+        connectJob = null
+        val ws = webSocket
         webSocket = null
+        if (ws != null) {
+            runCatching { ws.close(1000, "disconnect") }
+            // Cancel immediately after close so a dead/half-open TCP socket never lingers for 60s.
+            runCatching { ws.cancel() }
+        }
+        sessionId = null
+        lastSeq = null
+        attemptingResume = false
         _connected.value = false
+    }
+
+    /**
+     * Triggered when the device's active network changes (e.g. Wi-Fi <-> cellular or
+     * recovery from outage). Drops any stale socket / backoff timer and reconnects
+     * immediately, preserving session state so Resume can succeed if still valid.
+     */
+    fun onNetworkChanged() {
+        if (!running || fatal) return
+        Log.i(TAG, "Network changed; resetting QQ gateway connection")
+        backoffIndex = 0
+        _connected.value = false
+        stopHeartbeat()
+        stopHandshakeTimeout()
+        synchronized(reconnectLock) {
+            reconnectJob?.cancel()
+            reconnectJob = null
+        }
+        connectJob?.cancel()
+        connectJob = null
+        connectionGeneration++
+        val ws = webSocket
+        webSocket = null
+        if (ws != null) {
+            runCatching { ws.cancel() }
+        }
+        onResetConnections()
+        launchConnect()
+    }
+
+    private fun launchConnect() {
+        connectJob?.cancel()
+        connectJob = scope.launch {
+            connectInternal()
+        }
     }
 
     private suspend fun connectInternal() {
         if (!running || fatal) return
 
+        val refresh = forceTokenRefresh
         val token = try {
-            api.getAccessToken()
+            tokenProvider(refresh)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to get access token, will retry", e)
+            onResetConnections()
             scheduleReconnect()
             return
         }
         val url = try {
-            api.getGatewayUrl()
+            gatewayUrlProvider()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to get gateway URL, will retry", e)
+            onResetConnections()
             scheduleReconnect()
             return
         }
@@ -170,15 +252,25 @@ class QqWsClient(
         if (!running || fatal) return
 
         currentToken = token
+        forceTokenRefresh = false
         Log.i(TAG, "Connecting to QQ gateway: $url")
 
         connectionGeneration++
         val generation = connectionGeneration
-        webSocket?.cancel()
-        webSocket = client.newWebSocket(
-            Request.Builder().url(url).build(),
-            newListener(generation)
-        )
+        val oldSocket = webSocket
+        webSocket = null
+        oldSocket?.cancel()
+
+        startHandshakeTimeout(generation)
+        webSocket = try {
+            socketFactory(url, newListener(generation))
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to open QQ WebSocket, will retry", e)
+            stopHandshakeTimeout()
+            onResetConnections()
+            scheduleReconnect()
+            null
+        }
     }
 
     private suspend fun handlePayload(raw: String) {
@@ -200,18 +292,26 @@ class QqWsClient(
                 Log.i(TAG, "Server requested reconnect")
                 _connected.value = false
                 stopHeartbeat()
+                stopHandshakeTimeout()
                 backoffIndex = 0
+                connectionGeneration++
                 webSocket?.cancel()
+                webSocket = null
                 scheduleReconnect()
             }
             QqProtocol.OP_INVALID_SESSION -> {
                 Log.w(TAG, "Invalid session, re-identifying")
                 _connected.value = false
                 stopHeartbeat()
+                stopHandshakeTimeout()
                 sessionId = null
                 lastSeq = null
+                attemptingResume = false
+                forceTokenRefresh = true
                 backoffIndex = 0
+                connectionGeneration++
                 webSocket?.cancel()
+                webSocket = null
                 scheduleReconnect()
             }
             else -> Log.d(TAG, "Unhandled op=$op")
@@ -228,9 +328,11 @@ class QqWsClient(
         val sid = sessionId
         val seq = lastSeq
         val frame = if (sid != null && seq != null) {
+            attemptingResume = true
             Log.i(TAG, "Resuming session $sid at seq=$seq")
             QqProtocol.buildResume(currentToken, sid, seq)
         } else {
+            attemptingResume = false
             Log.i(TAG, "Sending Identify")
             QqProtocol.buildIdentify(
                 accessToken = currentToken,
@@ -247,7 +349,7 @@ class QqWsClient(
         val eventType = json.optString("t", "")
         when (eventType) {
             QqProtocol.EVENT_READY -> {
-                sessionId = json.optJSONObject("d")?.optString("session_id")
+                sessionId = json.optJSONObject("d")?.optString("session_id")?.ifBlank { null }
                 onConnected()
             }
             QqProtocol.EVENT_RESUMED -> onConnected()
@@ -272,9 +374,38 @@ class QqWsClient(
     }
 
     private fun onConnected() {
+        stopHandshakeTimeout()
+        attemptingResume = false
+        forceTokenRefresh = false
         _connected.value = true
         backoffIndex = 0
         Log.i(TAG, "QQ gateway ready")
+    }
+
+    private fun startHandshakeTimeout(generation: Int) {
+        stopHandshakeTimeout()
+        handshakeTimeoutJob = scope.launch {
+            delay(handshakeTimeoutMs)
+            if (!running || generation != connectionGeneration || _connected.value) return@launch
+            Log.w(TAG, "QQ gateway handshake timed out (${handshakeTimeoutMs}ms) — reconnecting")
+            if (attemptingResume) {
+                Log.w(TAG, "Resume handshake timed out, clearing session for fresh Identify")
+                sessionId = null
+                lastSeq = null
+                attemptingResume = false
+            }
+            stopHeartbeat()
+            connectionGeneration++
+            webSocket?.cancel()
+            webSocket = null
+            onResetConnections()
+            scheduleReconnect()
+        }
+    }
+
+    private fun stopHandshakeTimeout() {
+        handshakeTimeoutJob?.cancel()
+        handshakeTimeoutJob = null
     }
 
     private fun startHeartbeat() {
@@ -288,7 +419,11 @@ class QqWsClient(
                     Log.w(TAG, "Heartbeat ACK timeout — zombie QQ connection, reconnecting")
                     _connected.value = false
                     awaitingHeartbeatAck = false
+                    stopHandshakeTimeout()
+                    connectionGeneration++
                     webSocket?.cancel()
+                    webSocket = null
+                    onResetConnections()
                     scheduleReconnect()
                     break
                 }
@@ -298,7 +433,11 @@ class QqWsClient(
                     Log.w(TAG, "Failed to send heartbeat — reconnecting")
                     _connected.value = false
                     awaitingHeartbeatAck = false
+                    stopHandshakeTimeout()
+                    connectionGeneration++
                     webSocket?.cancel()
+                    webSocket = null
+                    onResetConnections()
                     scheduleReconnect()
                     break
                 }
@@ -315,6 +454,8 @@ class QqWsClient(
     private fun handleSocketGone(code: Int) {
         _connected.value = false
         stopHeartbeat()
+        stopHandshakeTimeout()
+        webSocket = null
 
         if (!running) return
 
@@ -325,26 +466,44 @@ class QqWsClient(
             return
         }
 
-        if (code in SESSION_RESET_CODES) {
-            Log.w(TAG, "Session invalidated (code $code), will re-identify")
+        if (code == 4004) {
+            Log.w(TAG, "Auth failed (code 4004), forcing token refresh and re-identify")
+            forceTokenRefresh = true
             sessionId = null
             lastSeq = null
+            attemptingResume = false
+        } else if (code in SESSION_RESET_CODES || attemptingResume) {
+            Log.w(TAG, "Session invalidated (code=$code, attemptingResume=$attemptingResume), will re-identify")
+            sessionId = null
+            lastSeq = null
+            attemptingResume = false
         }
 
+        onResetConnections()
         scheduleReconnect()
     }
 
     private fun scheduleReconnect() {
         if (!running || fatal) return
-        if (reconnectJob?.isActive == true) return
+        synchronized(reconnectLock) {
+            if (reconnectJob?.isActive == true) return
 
-        val delayMs = BACKOFF_MS[backoffIndex.coerceAtMost(BACKOFF_MS.lastIndex)]
-        if (backoffIndex < BACKOFF_MS.lastIndex) backoffIndex++
+            val delayMs = backoffMs[backoffIndex.coerceAtMost(backoffMs.lastIndex)]
+            if (backoffIndex < backoffMs.lastIndex) backoffIndex++
 
-        Log.i(TAG, "Reconnecting in ${delayMs}ms")
-        reconnectJob = scope.launch {
-            delay(delayMs)
-            if (running && !fatal) connectInternal()
+            Log.i(TAG, "Reconnecting in ${delayMs}ms")
+            reconnectJob = scope.launch {
+                try {
+                    delay(delayMs)
+                } finally {
+                    synchronized(reconnectLock) {
+                        if (reconnectJob === coroutineContext[Job]) {
+                            reconnectJob = null
+                        }
+                    }
+                }
+                if (running && !fatal) launchConnect()
+            }
         }
     }
 }

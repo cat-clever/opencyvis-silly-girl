@@ -14,6 +14,7 @@ enum class VpnConnectionState(val value: String) {
     DISCONNECTED("disconnected"),
     CONNECTING("connecting"),
     CONNECTED("connected"),
+    PAUSED("paused"),
     ERROR("error");
 
     companion object {

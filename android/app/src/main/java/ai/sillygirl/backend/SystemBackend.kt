@@ -69,5 +69,15 @@ class SystemBackend : PrivilegeBackend {
         return DisplayOps.moveTaskToDisplay(taskId, targetDisplayId)
     }
 
+    override fun forceStopPackage(packageName: String): Boolean {
+        return try {
+            val process = Runtime.getRuntime().exec(arrayOf("am", "force-stop", packageName))
+            process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) && process.exitValue() == 0
+        } catch (e: Exception) {
+            Log.w(TAG, "forceStopPackage failed: ${e.message}")
+            false
+        }
+    }
+
     override fun destroy() {}
 }

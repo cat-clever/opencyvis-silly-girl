@@ -51,6 +51,7 @@ class DualProxyVpnService : VpnService() {
 
         const val ACTION_START = "ai.sillygirl.proxy.ACTION_START"
         const val ACTION_RELOAD = "ai.sillygirl.proxy.ACTION_RELOAD"
+        const val ACTION_PAUSE = "ai.sillygirl.proxy.ACTION_PAUSE"
         const val ACTION_STOP = "ai.sillygirl.proxy.ACTION_STOP"
         const val ACTION_SELECT_GROUP = "ai.sillygirl.proxy.ACTION_SELECT_GROUP"
         const val ACTION_TEST_GROUP_DELAYS = "ai.sillygirl.proxy.ACTION_TEST_GROUP_DELAYS"
@@ -111,6 +112,15 @@ class DualProxyVpnService : VpnService() {
             runCatching { context.startService(intent) }
         }
 
+        fun pause(context: Context) {
+            val intent = Intent(context, DualProxyVpnService::class.java).setAction(ACTION_PAUSE)
+            runCatching {
+                context.startService(intent)
+            }.onFailure {
+                runCatching { ContextCompat.startForegroundService(context, intent) }
+            }
+        }
+
         fun stop(context: Context) {
             val intent = Intent(context, DualProxyVpnService::class.java).setAction(ACTION_STOP)
             runCatching {
@@ -163,6 +173,14 @@ class DualProxyVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_PAUSE -> {
+                userInitiatedStop = true
+                reconnectJob?.cancel()
+                reconnectJob = null
+                ProxyLogStore.append(this, "INFO", "User/AI requested VPN pause")
+                stopVpnAsync(clearError = true, paused = true)
+                return START_NOT_STICKY
+            }
             ACTION_STOP -> {
                 userInitiatedStop = true
                 reconnectJob?.cancel()
@@ -517,7 +535,7 @@ class DualProxyVpnService : VpnService() {
         Log.i(TAG, "Hot-reloaded mihomo config ($subtitle)")
     }
 
-    private fun stopVpnAsync(clearError: Boolean) {
+    private fun stopVpnAsync(clearError: Boolean, paused: Boolean = false) {
         isConnected = false
         statsJob?.cancel()
         statsJob = null
@@ -525,11 +543,20 @@ class DualProxyVpnService : VpnService() {
         releaseCpuWakeLock()
         unregisterNetworkCallback()
 
-        if (clearError) {
-            VpnStatusStore.write(
-                this,
-                VpnRuntimeStatus(state = VpnConnectionState.DISCONNECTED)
+        val targetStatus = if (paused) {
+            VpnRuntimeStatus(
+                state = VpnConnectionState.PAUSED,
+                activeOpenVpnName = currentOpenVpnName,
+                openVpnState = if (currentOpenVpnName != null) "paused" else "disabled",
+                activeProxyName = currentProxyName,
+                clashState = if (currentProxyName != null) "paused" else "disabled",
             )
+        } else {
+            VpnRuntimeStatus(state = VpnConnectionState.DISCONNECTED)
+        }
+
+        if (clearError) {
+            VpnStatusStore.write(this, targetStatus)
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
 
@@ -540,10 +567,7 @@ class DualProxyVpnService : VpnService() {
             } ?: Log.w(TAG, "tearDownCoreAndTun timed out during stopVpnAsync")
             if (userInitiatedStop) {
                 if (clearError) {
-                    VpnStatusStore.write(
-                        this@DualProxyVpnService,
-                        VpnRuntimeStatus(state = VpnConnectionState.DISCONNECTED)
-                    )
+                    VpnStatusStore.write(this@DualProxyVpnService, targetStatus)
                 }
                 stopSelf()
             }

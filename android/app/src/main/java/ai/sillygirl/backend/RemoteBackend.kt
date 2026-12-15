@@ -133,6 +133,15 @@ class RemoteBackend(
                catch (_: Exception) { false }
     }
 
+    override fun forceStopPackage(packageName: String): Boolean {
+        return try {
+            binder.forceStopPackage(packageName)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     override fun destroy() {
         scope.cancel()
         connector.disconnect()

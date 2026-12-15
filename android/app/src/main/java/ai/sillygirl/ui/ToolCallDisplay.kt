@@ -83,6 +83,7 @@ object ToolCallUi {
         "handoff_user" -> R.string.tool_handoff
         "parallel_tools" -> R.string.tool_parallel
         "web_remote" -> R.string.tool_web_remote
+        "proxy" -> R.string.tool_proxy
         else -> R.string.tool_generic
     }
 
@@ -92,6 +93,7 @@ object ToolCallUi {
         "acp" -> R.drawable.ic_settings_code
         "browser_use" -> R.drawable.ic_globe
         "web_remote" -> R.drawable.ic_settings_link
+        "proxy" -> R.drawable.ic_settings_shield
         "load_skill", "save_routine" -> R.drawable.ic_home_skills
         "remember", "memory", "note" -> R.drawable.ic_home_memory
         "open_app", "list_apps" -> R.drawable.ic_tool_apps

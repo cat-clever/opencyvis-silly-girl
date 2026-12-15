@@ -24,6 +24,13 @@ interface ImChannel {
     suspend fun sendTyping(chatId: String)
 
     fun setMessageHandler(handler: suspend (ImInboundMessage) -> Unit)
+
+    /**
+     * Optional hook called when the device's active network changes (e.g. Wi-Fi <-> cellular
+     * or network restored after outage) so long-lived sockets can drop zombie connections
+     * and reconnect immediately instead of waiting for backoff or heartbeat timeout.
+     */
+    fun onNetworkChanged() {}
 }
 
 data class ImInboundMessage(

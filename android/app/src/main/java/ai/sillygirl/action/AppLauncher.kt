@@ -31,7 +31,8 @@ data class LaunchResult(val description: String, val packageName: String?)
 class AppLauncher(
     private val context: Context,
     private val displayId: Int = 0,
-    private val backend: PrivilegeBackend? = null
+    private val backend: PrivilegeBackend? = null,
+    private val blacklistedPackages: Set<String> = emptySet(),
 ) {
 
     companion object {
@@ -219,16 +220,21 @@ class AppLauncher(
                 val intent = intentFactory().apply {
                     addFlags(launchFlagsForDisplay(displayId))
                 }
+                val resolvedPkg = intent.component?.packageName
+                    ?: intent.`package`
+                    ?: context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
+                    ?: KNOWN_APP_PACKAGES[key]
+                if (resolvedPkg != null && resolvedPkg in blacklistedPackages) {
+                    Log.i(TAG, "Blocked launch of blacklisted app: $appName ($resolvedPkg)")
+                    return LaunchResult("Cannot open protected app: $appName", null)
+                }
                 val ok = startActivityForDisplay(intent)
                 if (!ok) {
                     return LaunchResult("Failed to open $appName on display $displayId (backend rejected)", null)
                 }
-                val pkg = intent.component?.packageName
-                    ?: intent.`package`
-                    ?: KNOWN_APP_PACKAGES[key]
                 LaunchResult(
                     "Opened $appName" + if (displayId != 0) " on display $displayId" else "",
-                    pkg
+                    resolvedPkg
                 )
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to launch $appName via known intent", e)
@@ -265,6 +271,10 @@ class AppLauncher(
     private fun launchByPackages(appName: String, packages: List<String>): LaunchResult? {
         val pm = context.packageManager
         for (pkg in packages) {
+            if (pkg in blacklistedPackages) {
+                Log.i(TAG, "Blocked launch of blacklisted app: $appName ($pkg)")
+                return LaunchResult("Cannot open protected app: $appName", null)
+            }
             val launchIntent = pm.getLaunchIntentForPackage(pkg) ?: continue
             return try {
                 launchIntent.addFlags(launchFlagsForDisplay(displayId))
@@ -318,6 +328,10 @@ class AppLauncher(
 
     private fun launchResolveInfo(ri: ResolveInfo, appName: String, pm: PackageManager): LaunchResult {
         val pkg = ri.activityInfo.packageName
+        if (pkg in blacklistedPackages) {
+            Log.i(TAG, "Blocked launch of blacklisted app: $appName ($pkg)")
+            return LaunchResult("Cannot open protected app: $appName", null)
+        }
         val launchIntent = pm.getLaunchIntentForPackage(pkg)
             ?: return LaunchResult("App $appName ($pkg) has no launch intent", null)
         return try {
@@ -341,7 +355,10 @@ class AppLauncher(
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val ownPackages = setOf(context.packageName, "ai.sillygirl")
         return pm.queryIntentActivities(intent, 0)
-            .filter { it.activityInfo.packageName !in ownPackages }
+            .filter {
+                val pkg = it.activityInfo.packageName
+                pkg !in ownPackages && pkg !in blacklistedPackages
+            }
             .map { it.loadLabel(pm).toString() }
             .filter { label ->
                 keyword.isNullOrBlank() ||

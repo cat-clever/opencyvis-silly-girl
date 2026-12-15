@@ -41,18 +41,55 @@ class AutoMemoryExtractor(
         const val MAX_TRANSCRIPT_CHARS = 8_000
 
         /** Maximum memories accepted from one extraction call. */
-        const val MAX_CANDIDATES = 6
+        const val MAX_CANDIDATES = 4
 
         private const val MAX_MESSAGE_CHARS = 1_500
         private const val MAX_KEY_LENGTH = 80
         private const val MAX_VALUE_LENGTH = 400
         private const val MAX_CATEGORY_LENGTH = 40
         private const val MIN_TRANSCRIPT_CHARS = 8
+        private const val MIN_USER_MEANINGFUL_CHARS = 2
         private const val MAX_SKILLS_CONTEXT = 20
         private const val MAX_SKILL_DESCRIPTION_CHARS = 200
         private const val MAX_SKILL_BODY_EXCERPT_CHARS = 400
         private const val MAX_TOTAL_SKILLS_CHARS = 4_000
         private const val MIN_SKILL_OVERLAP_CHARS = 10
+
+        /**
+         * Categories explicitly rejected when emitted by the model. The prompt
+         * restricts output to `preference | profile | workflow`, so any catch-all
+         * or transient label indicates low-value / temporary content.
+         */
+        private val REJECTED_CATEGORIES = setOf(
+            "other", "misc", "general", "temporary", "transient", "ephemeral",
+            "task", "event", "chat", "history", "log", "note", "trivia",
+            "其他", "其它", "临时", "任务", "闲聊", "日志",
+        )
+
+        /**
+         * Single-turn utterances that carry zero durable memory value (greetings,
+         * acknowledgements, cancellations, smoke tests, or pure time/date checks).
+         */
+        private val TRIVIAL_SINGLE_TURN_PATTERN = Regex(
+            "(?i)^(" +
+                "你好|您好|嗨|哈喽|在吗|在不在|早|早安|早上好|上午好|中午好|下午好|晚上好|晚安|" +
+                "谢谢|多谢|感谢|辛苦了|好的|好哒|好呀|好吧|行|可以|收到|明白|了解|知道了|没问题|没事|不用了|" +
+                "算了|取消|停止|暂停|退出|拜拜|再见|测试|测试一下|试一下|试试|" +
+                "现在几点|几点了|今天几号|今天星期几|今天周几|今天是几号|" +
+                "hi|hello|hey|yo|ping|test|testing|ok|okay|k|yes|no|yep|nope|sure|got it|" +
+                "thanks|thank you|thx|ty|bye|goodbye|cancel|stop|never ?mind|nvm|" +
+                "what time is it|what date is it|what day is it" +
+                ")$"
+        )
+
+        /**
+         * Unambiguous transient task-log phrases that should never be stored as
+         * long-term memory.
+         */
+        private val TRANSIENT_TASK_LOG_PATTERN = Regex(
+            "(?i)(^(已下单|已发送|已完成|已查询|已搜索|查询结果|搜索结果|本次任务|当前页面|当前屏幕)[：:\\s]|" +
+                "^(ordered|sent|completed|search result|current screen|this task)[:\\s])"
+        )
 
         /**
          * Secondary defence against secrets leaking into memory. The prompt
@@ -168,11 +205,14 @@ class AutoMemoryExtractor(
                     ?: continue
                 val category = firstNonBlank(obj, "category", "memory_category")
                     ?.trim()
+                    ?.lowercase(Locale.ROOT)
                     ?.take(MAX_CATEGORY_LENGTH)
                     .orEmpty()
 
                 if (key.length < 2 || value.length < 2) continue
+                if (category in REJECTED_CATEGORIES) continue
                 if (isSensitive(key) || isSensitive(value)) continue
+                if (isTransientTaskLog(value)) continue
 
                 val normalizedKey = normalize(key)
                 val normalizedValue = normalize(value)
@@ -247,6 +287,60 @@ class AutoMemoryExtractor(
         /** True when the text looks like it contains a credential or secret. */
         fun isSensitive(text: String): Boolean =
             SENSITIVE_PATTERN.containsMatchIn(text) || API_TOKEN_PATTERN.containsMatchIn(text)
+
+        /** True when the candidate value looks like a transient task log rather than a durable fact. */
+        fun isTransientTaskLog(text: String): Boolean =
+            TRANSIENT_TASK_LOG_PATTERN.containsMatchIn(text.trim())
+
+        /**
+         * Fast pre-extraction gate to avoid calling the LLM on empty,
+         * user-less, or trivially temporary conversations (e.g. greetings,
+         * acknowledgements, cancellations, pure time/date checks).
+         */
+        fun shouldExtract(transcript: String): Boolean {
+            val trimmed = transcript.trim()
+            if (trimmed.length < MIN_TRANSCRIPT_CHARS) return false
+
+            val lines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            val userTurns = lines.mapNotNull { line ->
+                if (line.startsWith("User:")) line.removePrefix("User:").trim().takeIf { it.isNotEmpty() }
+                else null
+            }
+            if (userTurns.isEmpty()) return false
+
+            val meaningfulUserChars = userTurns.sumOf { stripPunctuationAndWhitespace(it).length }
+            if (meaningfulUserChars < MIN_USER_MEANINGFUL_CHARS) return false
+
+            val hasAssistantQuestion = lines.any { it.startsWith("Assistant question:") }
+            if (userTurns.size == 1 && !hasAssistantQuestion) {
+                val cleaned = normalizeForTrivialMatch(userTurns.first())
+                if (TRIVIAL_SINGLE_TURN_PATTERN.matches(cleaned)) return false
+            }
+            return true
+        }
+
+        private fun stripPunctuationAndWhitespace(text: String): String =
+            text.replace(Regex("[\\s\\p{P}\\p{S}]+"), "")
+
+        private fun normalizeForTrivialMatch(text: String): String =
+            text.replace(Regex("[\\p{P}\\p{S}]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+
+        /**
+         * True when [candidate] duplicates an existing memory's value after
+         * normalizing whitespace and punctuation (under a different key, or
+         * unchanged under the same key).
+         */
+        fun isDuplicateOfExisting(
+            candidate: ExtractedMemory,
+            existingValues: List<String>,
+        ): Boolean {
+            if (existingValues.isEmpty()) return false
+            val normalizedCandidate = normalizeForSkillMatch(candidate.value)
+            if (normalizedCandidate.isEmpty()) return false
+            return existingValues.any { normalizeForSkillMatch(it) == normalizedCandidate }
+        }
     }
 
     /**
@@ -256,7 +350,7 @@ class AutoMemoryExtractor(
      */
     suspend fun extractAndStore(transcript: String): List<ExtractedMemory> {
         val trimmed = transcript.trim()
-        if (trimmed.length < MIN_TRANSCRIPT_CHARS) return emptyList()
+        if (!shouldExtract(trimmed)) return emptyList()
 
         val existing = runCatching { memoryRepository.getEnabled() }.getOrDefault(emptyList())
         val skillContexts = loadSkillContexts(trimmed)
@@ -266,15 +360,27 @@ class AutoMemoryExtractor(
                 transcript = trimmed,
                 knownKeys = existing.map { it.key },
                 knownSkills = skillContexts.map { it.summary },
+                knownMemories = existing.map {
+                    LlmPrompts.MemorySummary(
+                        key = it.key,
+                        value = it.value,
+                        category = it.category,
+                    )
+                },
             ),
             maxTokens = 700,
         )
         val candidates = parseCandidates(raw)
         if (candidates.isEmpty()) return emptyList()
 
+        val existingValues = existing.map { it.value }
         val skillTexts = skillContexts.map { it.fullText }
         val saved = mutableListOf<ExtractedMemory>()
         for (candidate in candidates) {
+            if (isDuplicateOfExisting(candidate, existingValues)) {
+                Log.d(TAG, "Skipping memory duplicating existing entry: ${candidate.key}")
+                continue
+            }
             if (isCoveredBySkill(candidate, skillTexts)) {
                 Log.d(TAG, "Skipping memory covered by skill: ${candidate.key}")
                 continue

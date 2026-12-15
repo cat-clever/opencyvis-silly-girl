@@ -54,10 +54,11 @@
     flex: 1; min-height: 0; position: relative; display: flex;
     align-items: center; justify-content: center; padding: 10px; overflow: hidden;
   }
-  #screen {
+  #screen, #videoScreen {
     display: block; max-width: 100%; max-height: 100%; background: #000;
     border-radius: 10px; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); touch-action: none;
   }
+  #videoScreen.hidden, #screen.hidden { display: none; }
   #placeholder {
     position: absolute; color: var(--muted); font-size: 14px; text-align: center;
     padding: 0 20px; pointer-events: none;
@@ -118,11 +119,6 @@
     color: #e4e4ec; white-space: nowrap;
   }
   #btnKeys:hover, #btnFps:hover { background: rgba(255, 255, 255, .11); }
-  #btnPower, #btnBackspace {
-    background: rgba(255, 255, 255, .06);
-    border: 1px solid rgba(255, 255, 255, .08);
-  }
-  #btnPower:hover, #btnBackspace:hover { background: rgba(255, 255, 255, .11); }
   .fps-menu {
     position: fixed; right: 14px; bottom: calc(64px + env(safe-area-inset-bottom));
     min-width: 152px; padding: 6px; border-radius: 14px;
@@ -132,6 +128,14 @@
     display: flex; flex-direction: column; gap: 2px; z-index: 25;
   }
   .fps-menu.hidden { display: none; }
+  .action-menu { min-width: 184px; max-height: calc(100vh - 96px); overflow-y: auto; }
+  .action-menu .action-primary { background: rgba(91, 140, 255, .16); color: #9abaff; font-weight: 600; }
+  .action-menu .action-primary:hover { background: rgba(91, 140, 255, .24); }
+  .action-menu .action-primary .fps-tag { color: #9abaff; opacity: .85; }
+  .menu-sep { height: 1px; background: rgba(255, 255, 255, .08); margin: 4px 6px; }
+  .menu-row { display: flex; gap: 4px; }
+  .menu-row .fps-option { justify-content: center; padding: 8px 10px; background: rgba(255, 255, 255, .04); }
+  .menu-row .fps-option:hover { background: rgba(255, 255, 255, .1); }
   .fps-option {
     width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 14px;
     padding: 9px 12px; border-radius: 10px; border: none; background: transparent;
@@ -162,9 +166,54 @@
   }
   .card h1 { margin: 0 0 6px; font-size: 20px; }
   .card p { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
-  .card input {
+  .card input, .card select, .card textarea {
     width: 100%; font: inherit; padding: 12px 14px; border-radius: 12px;
     border: 1px solid #34343e; background: #0f0f13; color: var(--text); margin-bottom: 10px;
+  }
+  .card textarea {
+    resize: vertical; min-height: 96px; max-height: 40vh; line-height: 1.45;
+  }
+  .app-list {
+    max-height: 46vh; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
+    margin-bottom: 12px; padding-right: 2px;
+  }
+  .app-item {
+    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 12px; border-radius: 10px; border: 1px solid #2a2a32; background: #0f0f13;
+    color: var(--text); text-align: left; font-size: 13px;
+  }
+  .app-item:hover { background: #1d1d24; border-color: #3a3a46; }
+  .app-item.top { border-color: rgba(91, 140, 255, .55); background: rgba(91, 140, 255, .12); }
+  .app-item-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+  .app-item-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .app-item-pkg { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .app-badge {
+    font-size: 10px; padding: 2px 7px; border-radius: 999px; flex-shrink: 0;
+    background: rgba(91, 140, 255, .22); color: #9abaff; font-weight: 600;
+  }
+  .app-badge.sys { background: rgba(255, 255, 255, .07); color: var(--muted); font-weight: 400; }
+  .app-empty { padding: 20px 8px; text-align: center; color: var(--muted); font-size: 13px; }
+  .card-actions.compact { margin-bottom: 10px; }
+  .card select {
+    appearance: none; -webkit-appearance: none; cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239a9aa3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 12px center; padding-right: 36px;
+  }
+  .setting-group { margin-bottom: 12px; }
+  .setting-label {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; color: var(--muted); margin-bottom: 6px;
+  }
+  .setting-label strong { color: var(--text); font-weight: 500; font-size: 13px; }
+  .setting-toggle {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 14px; border-radius: 12px; border: 1px solid #34343e;
+    background: #0f0f13; margin-bottom: 14px; cursor: pointer;
+  }
+  .setting-toggle span { font-size: 13px; color: var(--text); }
+  .setting-toggle small { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .setting-toggle input[type="checkbox"] {
+    width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; flex-shrink: 0;
   }
   .card button { width: 100%; padding: 12px; background: var(--accent); border-color: var(--accent); font-weight: 600; }
   .card button.secondary { background: #24242b; border-color: #34343e; color: var(--text); font-weight: 500; }
@@ -173,21 +222,28 @@
   .error { color: var(--danger) !important; min-height: 18px; }
   .hint { font-size: 11px !important; color: #6f6f7a !important; margin-top: 12px !important; }
   #compose { align-items: flex-start; padding-top: 18vh; }
+  #kbProxy {
+    position: fixed; left: 50%; bottom: calc(74px + env(safe-area-inset-bottom));
+    width: 1px; height: 1px; opacity: 0; padding: 0; margin: 0; border: 0;
+    resize: none; overflow: hidden; pointer-events: none; background: transparent;
+    color: transparent; caret-color: transparent; z-index: -1;
+  }
+  .setting-group.hidden, .setting-toggle.hidden { display: none; }
   @media (max-width: 380px) {
     #controls { padding: 8px 10px calc(8px + env(safe-area-inset-bottom)) 10px; gap: 6px; }
     .left-group { gap: 4px; }
-    #btnDestroyDisplay, #btnPower { width: 34px; height: 34px; }
+    #btnDestroyDisplay { width: 34px; height: 34px; }
     #btnControl { height: 34px; padding: 0 10px; font-size: 12px; }
     .nav-group button.icon { width: 38px; height: 30px; }
     .right-group { gap: 4px; }
     #btnKeys, #btnFps { height: 34px; padding: 0 9px; font-size: 11px; }
-    #btnBackspace { width: 34px; height: 34px; }
   }
 </style>
 </head>
 <body>
 <main id="stage">
   <canvas id="screen" width="540" height="1170"></canvas>
+  <video id="videoScreen" class="hidden" autoplay muted playsinline disablepictureinpicture></video>
   <div id="placeholder">正在连接…</div>
 </main>
 
@@ -196,31 +252,44 @@
     <button id="btnDestroyDisplay" class="icon danger" title="删除虚拟桌面" aria-label="删除虚拟桌面" disabled>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
     </button>
-    <button id="btnPower" class="icon" title="电源" aria-label="电源">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>
-    </button>
     <button id="btnControl" class="primary">远控</button>
   </div>
   <div class="nav-group" role="group" aria-label="系统导航">
     <button id="btnBack" class="icon" title="返回" aria-label="返回">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
     </button>
-    <button id="btnHome" class="icon" title="主页" aria-label="主页">
+    <button id="btnHome" class="icon" title="主页（长按电源）" aria-label="主页（长按电源）">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6.5"/></svg>
     </button>
   </div>
   <div class="right-group">
-    <button id="btnBackspace" class="icon" title="退格删除" aria-label="退格删除">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 6H9l-6 6 6 6h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z"/><line x1="17" y1="9.5" x2="12" y2="14.5"/><line x1="12" y1="9.5" x2="17" y2="14.5"/></svg>
-    </button>
-    <button id="btnKeys" title="输入" aria-label="输入" aria-haspopup="menu" aria-expanded="false">输入</button>
     <button id="btnFps" title="帧率设置" aria-label="帧率设置" aria-haspopup="menu" aria-expanded="false">30帧</button>
+    <button id="btnKeys" title="菜单" aria-label="菜单" aria-haspopup="menu" aria-expanded="false">菜单</button>
   </div>
 </footer>
 
-<div id="inputMenu" class="fps-menu hidden" role="menu" aria-label="输入选项">
-  <button id="inputOptionText" class="fps-option" role="menuitem"><span>输入文本</span><span class="fps-tag">发送文字</span></button>
-  <button id="inputOptionAndroidIme" class="fps-option" role="menuitem"><span>安卓键盘</span><span class="fps-tag">系统键盘</span></button>
+<div id="actionMenu" class="fps-menu action-menu hidden" role="menu" aria-label="功能菜单">
+  <button class="fps-option action-primary" role="menuitem" data-action="compose"><span>输入文本</span><span class="fps-tag">发送文字</span></button>
+  <button class="fps-option" role="menuitem" data-action="apps"><span>应用切换</span><span class="fps-tag">启动/切换</span></button>
+  <button class="fps-option" role="menuitem" data-action="clipboard"><span>剪贴板同步</span><span class="fps-tag">读写/粘贴</span></button>
+  <div class="menu-sep"></div>
+  <div class="menu-row">
+    <button class="fps-option" role="menuitem" data-action="restart_app"><span>重启应用</span></button>
+    <button class="fps-option" role="menuitem" data-action="stop_app"><span>强停应用</span></button>
+  </div>
+  <button class="fps-option" role="menuitem" data-action="rotate_display"><span>横竖屏切换</span><span class="fps-tag">虚拟屏</span></button>
+  <button class="fps-option" role="menuitem" data-action="refresh"><span>刷新画面</span><span class="fps-tag">重绘</span></button>
+  <button class="fps-option" role="menuitem" data-action="recreate_display"><span>重置虚拟桌面</span><span class="fps-tag">重建</span></button>
+  <div class="menu-sep"></div>
+  <button class="fps-option" role="menuitem" data-action="screenshot"><span>截图保存</span><span class="fps-tag">PNG</span></button>
+  <div class="menu-row">
+    <button class="fps-option" role="menuitem" data-action="vol_down"><span>音量 -</span></button>
+    <button class="fps-option" role="menuitem" data-action="vol_up"><span>音量 +</span></button>
+  </div>
+  <button class="fps-option" role="menuitem" data-action="power"><span>电源键</span><span class="fps-tag">锁屏/亮屏</span></button>
+  <button class="fps-option" role="menuitem" data-action="fullscreen"><span>全屏切换</span><span class="fps-tag">沉浸</span></button>
+  <div class="menu-sep"></div>
+  <button class="fps-option" role="menuitem" data-action="settings"><span>偏好设置</span><span class="fps-tag">模式/手势</span></button>
 </div>
 
 <div id="fpsMenu" class="fps-menu hidden" role="menu" aria-label="帧率选项">
@@ -254,6 +323,83 @@
   </div>
 </div>
 
+<div id="appsModal" class="overlay hidden">
+  <div class="card">
+    <h1>应用切换</h1>
+    <p>选择应用并在虚拟桌面中打开或切到前台</p>
+    <input id="appSearchInput" type="text" autocomplete="off" spellcheck="false" placeholder="搜索应用名称或包名">
+    <div id="appList" class="app-list"><div class="app-empty">正在加载应用列表…</div></div>
+    <div class="card-actions">
+      <button id="appsRefresh" class="secondary">刷新</button>
+      <button id="appsClose">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="clipboardModal" class="overlay hidden">
+  <div class="card">
+    <h1>剪贴板同步</h1>
+    <p>读取手机剪贴板，或将文本写入手机并粘贴到虚拟屏</p>
+    <textarea id="clipboardInput" spellcheck="false" placeholder="剪贴板内容"></textarea>
+    <div class="card-actions compact">
+      <button id="clipPull" class="secondary">从手机读取</button>
+      <button id="clipCopyLocal" class="secondary">复制到本机</button>
+    </div>
+    <div class="card-actions">
+      <button id="clipPush" class="secondary">写入手机</button>
+      <button id="clipPushPaste">写入并粘贴</button>
+    </div>
+    <div class="card-actions" style="margin-top:8px;">
+      <button id="clipClose" class="secondary">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="settingsModal" class="overlay hidden">
+  <div class="card">
+    <h1>偏好设置</h1>
+    <p>自定义操作模式、Home 键手势与电脑端键鼠</p>
+    <div class="setting-group">
+      <label class="setting-label" for="settingInputMode"><strong>操作模式</strong><span id="settingInputModeBadge"></span></label>
+      <select id="settingInputMode">
+        <option value="auto">自动识别（默认）</option>
+        <option value="desktop">电脑模式（启用键鼠直连）</option>
+        <option value="mobile">手机模式（仅触控，屏蔽键鼠）</option>
+      </select>
+    </div>
+    <div class="setting-group">
+      <label class="setting-label" for="settingHomeDouble"><strong>Home 键双击</strong><span>单击固定为主页</span></label>
+      <select id="settingHomeDouble"></select>
+    </div>
+    <div class="setting-group">
+      <label class="setting-label" for="settingHomeLong"><strong>Home 键长按</strong><span>按住约 0.5 秒触发</span></label>
+      <select id="settingHomeLong"></select>
+    </div>
+    <div id="wheelSpeedGroup" class="setting-group">
+      <label class="setting-label" for="settingWheelSpeed"><strong>鼠标滚轮速度</strong><span>Shift + 滚轮可横向滚动</span></label>
+      <select id="settingWheelSpeed">
+        <option value="0.6">较慢</option>
+        <option value="1">标准（默认）</option>
+        <option value="1.6">较快</option>
+        <option value="2.4">极快</option>
+      </select>
+    </div>
+    <label id="wheelReverseRow" class="setting-toggle" for="settingWheelReverse">
+      <div>
+        <span>反转滚轮方向</span>
+        <small>将鼠标滚轮滚动方向取反</small>
+      </div>
+      <input id="settingWheelReverse" type="checkbox">
+    </label>
+    <div class="card-actions">
+      <button id="settingsReset" class="secondary">恢复默认</button>
+      <button id="settingsClose">完成</button>
+    </div>
+  </div>
+</div>
+
+<textarea id="kbProxy" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" tabindex="-1" aria-hidden="true"></textarea>
+
 <div id="toast"></div>
 
 <script>
@@ -262,19 +408,37 @@
 
   const $ = (id) => document.getElementById(id);
   const canvas = $('screen');
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const videoScreen = $('videoScreen');
+  const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d', { alpha: false });
   const stage = $('stage');
   const placeholder = $('placeholder');
   const btnDestroyDisplay = $('btnDestroyDisplay');
   const btnControl = $('btnControl');
   const btnKeys = $('btnKeys');
-  const inputMenu = $('inputMenu');
   const btnFps = $('btnFps');
+  const btnHome = $('btnHome');
+  const actionMenu = $('actionMenu');
+  const actionMenuItems = Array.from(actionMenu.querySelectorAll('[data-action]'));
   const fpsMenu = $('fpsMenu');
   const fpsOption120 = $('fpsOption120');
   const fpsOptions = Array.from(fpsMenu.querySelectorAll('.fps-option'));
   const compose = $('compose');
   const composeInput = $('composeInput');
+  const appsModal = $('appsModal');
+  const appSearchInput = $('appSearchInput');
+  const appListEl = $('appList');
+  const clipboardModal = $('clipboardModal');
+  const clipboardInput = $('clipboardInput');
+  const kbProxy = $('kbProxy');
+  const settingsModal = $('settingsModal');
+  const settingInputMode = $('settingInputMode');
+  const settingInputModeBadge = $('settingInputModeBadge');
+  const settingHomeDouble = $('settingHomeDouble');
+  const settingHomeLong = $('settingHomeLong');
+  const wheelSpeedGroup = $('wheelSpeedGroup');
+  const wheelReverseRow = $('wheelReverseRow');
+  const settingWheelSpeed = $('settingWheelSpeed');
+  const settingWheelReverse = $('settingWheelReverse');
 
   const params = new URLSearchParams(location.search);
   const storage = {
@@ -315,23 +479,137 @@
   let last = { x: 0.5, y: 0.5 };
   let moveQueued = false;
 
+  const HOME_ACTIONS = [
+    { id: 'power', label: '电源键（锁屏 / 亮屏）', shortLabel: '电源键' },
+    { id: 'screenshot', label: '截图保存（下载当前画面）', shortLabel: '截图' },
+    { id: 'apps', label: '应用切换（打开 / 切换应用）', shortLabel: '应用切换' },
+    { id: 'clipboard', label: '剪贴板同步', shortLabel: '剪贴板' },
+    { id: 'restart_app', label: '重启当前虚拟屏应用', shortLabel: '重启应用' },
+    { id: 'stop_app', label: '强制停止当前虚拟屏应用', shortLabel: '强停应用' },
+    { id: 'rotate_display', label: '切换虚拟屏横竖屏', shortLabel: '横竖屏' },
+    { id: 'refresh', label: '刷新画面（请求重绘）', shortLabel: '刷新画面' },
+    { id: 'recreate_display', label: '重置虚拟桌面', shortLabel: '重置桌面' },
+    { id: 'vol_up', label: '音量 +', shortLabel: '音量+' },
+    { id: 'vol_down', label: '音量 -', shortLabel: '音量-' },
+    { id: 'compose', label: '输入文本（弹出输入框）', shortLabel: '输入文本' },
+    { id: 'fullscreen', label: '全屏切换', shortLabel: '全屏' },
+    { id: 'toggle_control', label: '切换远控 / AI', shortLabel: '切换远控' },
+    { id: 'wake_takeover', label: '亮屏并接管', shortLabel: '亮屏接管' },
+    { id: 'none', label: '无操作', shortLabel: '无' },
+  ];
+  const HOME_ACTION_IDS = new Set(HOME_ACTIONS.map((a) => a.id));
+  const DEFAULT_HOME_DOUBLE = 'power';
+  const DEFAULT_HOME_LONG = 'screenshot';
+  const DEFAULT_WHEEL_SPEED = 1;
+  const DEFAULT_WHEEL_REVERSE = false;
+  const DEFAULT_INPUT_MODE = 'auto';
+
+  function parseHomeAction(raw, fallback) {
+    return raw && HOME_ACTION_IDS.has(raw) ? raw : fallback;
+  }
+  function parseWheelSpeed(raw) {
+    const n = Number(raw);
+    return (n === 0.6 || n === 1 || n === 1.6 || n === 2.4) ? n : DEFAULT_WHEEL_SPEED;
+  }
+  function parseInputMode(raw) {
+    return (raw === 'auto' || raw === 'desktop' || raw === 'mobile') ? raw : DEFAULT_INPUT_MODE;
+  }
+
+  const desktopMediaQuery = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(hover: hover) and (pointer: fine)')
+    : null;
+  function detectDesktopMode() {
+    if (desktopMediaQuery) return desktopMediaQuery.matches;
+    const isMobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+    return !(navigator.maxTouchPoints > 0 && isMobileUa);
+  }
+
+  let inputMode = parseInputMode(storage.get('oc_web_input_mode'));
+  let detectedDesktop = detectDesktopMode();
+  let homeDoubleAction = parseHomeAction(storage.get('oc_web_home_double'), DEFAULT_HOME_DOUBLE);
+  let homeLongAction = parseHomeAction(storage.get('oc_web_home_long'), DEFAULT_HOME_LONG);
+  let wheelSpeed = parseWheelSpeed(storage.get('oc_web_wheel_speed'));
+  let wheelReverse = storage.get('oc_web_wheel_reverse') === '1';
+
+  function isDesktopMode() {
+    if (inputMode === 'desktop') return true;
+    if (inputMode === 'mobile') return false;
+    return detectedDesktop;
+  }
+
+  let kbComposing = false;
+  let wheelActive = false;
+  let wheelAnchorX = 0.5;
+  let wheelAnchorY = 0.5;
+  let wheelCurX = 0.5;
+  let wheelCurY = 0.5;
+  let wheelTargetX = 0.5;
+  let wheelTargetY = 0.5;
+  let wheelRafId = 0;
+  let wheelLastEventAt = 0;
+  let wheelToastAt = 0;
+
   let toastTimer = 0;
-  let frameSeq = 0;
-  let drawnSeq = 0;
+  let pendingBlob = null;
+  let decodingFrame = false;
   let maxFps = 60;
   let targetFps = parseFps(storage.get('oc_web_fps'));
+  let preferredCodec = detectPreferredCodec();
+  let activeRenderMode = 'canvas'; // 'canvas' | 'video'
+  let videoWidth = 540;
+  let videoHeight = 1170;
 
-  updateFpsUi();
+  let h264ConfigBytes = null;
+  let h264FallbackTimer = 0;
+  let wcDecoder = null;
+  let wcConfigured = false;
+  let wcNeedKey = true;
 
-  if (token) {
-    begin();
-  } else {
-    showLogin('');
+  let mseSource = null;
+  let mseBuffer = null;
+  let mseUrl = null;
+  let mseQueue = [];
+  let mseInitSent = false;
+  let mseNeedKey = true;
+  let mseSeq = 1;
+  let mseBasePtsUs = -1;
+  let mseLastPtsUs = 0;
+
+  function detectPreferredCodec() {
+    if (typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function') {
+      return 'h264-webcodecs';
+    }
+    if (typeof MediaSource === 'function' && typeof MediaSource.isTypeSupported === 'function') {
+      try {
+        if (MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01F"')) {
+          return 'h264-mse';
+        }
+      } catch (_) {}
+    }
+    return 'jpeg';
+  }
+
+  function setRenderMode(mode) {
+    if (activeRenderMode === mode) return;
+    activeRenderMode = mode;
+    if (mode === 'video') {
+      canvas.classList.add('hidden');
+      videoScreen.classList.remove('hidden');
+    } else {
+      videoScreen.classList.add('hidden');
+      canvas.classList.remove('hidden');
+    }
+    fit();
+  }
+
+  function activeScreenEl() {
+    return activeRenderMode === 'video' ? videoScreen : canvas;
   }
 
   // ── login ──────────────────────────────────────────────────────────
 
   function showLogin(message) {
+    blurKbProxy();
     $('login').classList.remove('hidden');
     $('loginError').textContent = message || '';
     $('tokenInput').value = token;
@@ -373,6 +651,10 @@
       try { ws.close(); } catch (_) {}
     }
     hasFrame = false;
+    pendingBlob = null;
+    decodingFrame = false;
+    resetH264Decoders();
+    setRenderMode('canvas');
     pointerDown = false;
     pointerId = null;
     placeholder.style.display = 'block';
@@ -382,7 +664,7 @@
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(proto + '//' + location.host + '/ws?token=' + encodeURIComponent(token));
     ws = socket;
-    socket.binaryType = 'blob';
+    socket.binaryType = 'arraybuffer';
 
     socket.onopen = () => {
       if (ws !== socket) return;
@@ -392,15 +674,18 @@
       control = true;
       updateControl();
       setStatus('已连接', 'ok');
-      safeSend({ t: 'hello', fps: targetFps });
+      safeSend({ t: 'hello', fps: targetFps, ack: true, codec: preferredCodec });
+      focusKbProxy();
     };
 
-    socket.onmessage = async (event) => {
+    socket.onmessage = (event) => {
       if (ws !== socket) return;
       if (typeof event.data === 'string') {
         try { handleMessage(JSON.parse(event.data)); } catch (_) {}
+      } else if (event.data instanceof ArrayBuffer) {
+        handleBinaryFrame(event.data);
       } else {
-        await drawFrame(event.data);
+        enqueueFrame(event.data);
       }
     };
 
@@ -411,9 +696,11 @@
       control = false;
       screenOn = true;
       resetWakeTap();
+      endWheelGesture(true);
+      blurKbProxy();
       updateControl();
       hideCompose();
-      toggleInputMenu(false);
+      toggleActionMenu(false);
       attempts++;
       if (!everConnected) {
         setStatus('连接失败', 'err');
@@ -455,9 +742,13 @@
         screenOn = message.screenOn;
         if (screenOn) {
           resetWakeTap();
-        } else if (pointerDown) {
-          pointerDown = false;
-          pointerId = null;
+        } else {
+          endWheelGesture(true);
+          blurKbProxy();
+          if (pointerDown) {
+            pointerDown = false;
+            pointerId = null;
+          }
         }
       }
       if (typeof message.maxFps === 'number') {
@@ -474,6 +765,19 @@
       if (message.displayId >= 0) {
         hasDisplay = true;
         displayDestroyed = false;
+        if (message.width > 0 && message.height > 0) {
+          videoWidth = message.width;
+          videoHeight = message.height;
+          if (canvas.width !== message.width || canvas.height !== message.height) {
+            canvas.width = message.width;
+            canvas.height = message.height;
+          }
+          fit();
+        }
+        if (message.codec === 'jpeg' && activeRenderMode === 'video') {
+          resetH264Decoders();
+          setRenderMode('canvas');
+        }
         updateDisplayButton();
         const agent = message.agent ? ' · ' + message.agent : '';
         setStatus(message.width + '×' + message.height + agent, 'ok');
@@ -498,6 +802,8 @@
       hasDisplay = false;
       displayDestroyed = true;
       hasFrame = false;
+      resetH264Decoders();
+      setRenderMode('canvas');
       updateDisplayButton();
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       placeholder.style.display = 'block';
@@ -510,8 +816,11 @@
       if (!control) {
         pointerDown = false;
         pointerId = null;
+        endWheelGesture(true);
+        blurKbProxy();
         hideCompose();
-        toggleInputMenu(false);
+      } else {
+        focusKbProxy();
       }
       toast(control ? '已切换为远控（AI 已暂停）' : '已切换为 AI（AI 已恢复）');
     } else if (message.t === 'fps') {
@@ -528,8 +837,22 @@
       if (message.woke) {
         toast(message.tookOver ? '已亮屏并接管虚拟桌面' : '已点亮屏幕');
       }
-    } else if (message.t === 'ime') {
-      toast(message.message || (message.shown ? '已呼出安卓系统键盘' : '未能呼出安卓系统键盘'));
+    } else if (message.t === 'apps') {
+      cachedApps = Array.isArray(message.apps) ? message.apps : [];
+      renderAppList();
+    } else if (message.t === 'clipboard') {
+      if (message.ok) {
+        clipboardInput.value = typeof message.text === 'string' ? message.text : '';
+        if (clipboardPullFeedback) {
+          clipboardPullFeedback = false;
+          toast(clipboardInput.value ? '已读取手机剪贴板' : '手机剪贴板为空');
+        }
+      } else if (clipboardPullFeedback) {
+        clipboardPullFeedback = false;
+        toast('读取手机剪贴板失败');
+      }
+    } else if (message.t === 'action_result') {
+      if (message.message) toast(message.message);
     } else if (message.t === 'error') {
       toast(message.message || '操作失败');
     }
@@ -540,18 +863,567 @@
     btnControl.classList.toggle('active', control);
   }
 
-  // ── frames ─────────────────────────────────────────────────────────
+  // ── frames (H.264 WebCodecs / fMP4 MSE + JPEG fallback) ────────────
+
+  const ACK_PAYLOAD = '{"t":"ack"}';
+  function sendAck() {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try { ws.send(ACK_PAYLOAD); } catch (_) {}
+    }
+  }
+
+  function handleBinaryFrame(buffer) {
+    const view = new Uint8Array(buffer);
+    if (view.length > 12 && view[0] === 0x48 && view[1] === 0x32) {
+      const flags = view[2];
+      const isConfig = (flags & 1) !== 0;
+      const isKey = (flags & 2) !== 0;
+      const dv = new DataView(buffer);
+      const hi = dv.getUint32(4, false);
+      const lo = dv.getUint32(8, false);
+      const ptsUs = hi * 4294967296 + lo;
+      const nal = view.subarray(12);
+      handleH264Frame(isConfig, isKey, ptsUs, nal);
+    } else {
+      if (activeRenderMode !== 'canvas') setRenderMode('canvas');
+      enqueueFrame(new Blob([buffer], { type: 'image/jpeg' }));
+    }
+  }
+
+  // ── H.264 decoder helpers ──────────────────────────────────────────
+
+  function scheduleH264Watchdog() {
+    clearTimeout(h264FallbackTimer);
+    if (hasFrame || preferredCodec === 'jpeg') return;
+    h264FallbackTimer = setTimeout(() => {
+      if (connected && !hasFrame && preferredCodec !== 'jpeg') {
+        fallbackH264ToJpeg();
+      }
+    }, 2500);
+  }
+
+  function fallbackH264ToJpeg() {
+    clearTimeout(h264FallbackTimer);
+    resetH264Decoders();
+    preferredCodec = 'jpeg';
+    setRenderMode('canvas');
+    safeSend({ t: 'codec', codec: 'jpeg' });
+  }
+
+  function resetH264Decoders() {
+    clearTimeout(h264FallbackTimer);
+    h264ConfigBytes = null;
+    wcConfigured = false;
+    wcNeedKey = true;
+    if (wcDecoder) {
+      try { wcDecoder.close(); } catch (_) {}
+      wcDecoder = null;
+    }
+    mseQueue = [];
+    mseInitSent = false;
+    mseNeedKey = true;
+    mseSeq = 1;
+    mseBasePtsUs = -1;
+    mseLastPtsUs = 0;
+    mseBuffer = null;
+    mseSource = null;
+    if (mseUrl) {
+      try { URL.revokeObjectURL(mseUrl); } catch (_) {}
+      mseUrl = null;
+    }
+    try {
+      videoScreen.pause();
+      videoScreen.removeAttribute('src');
+      videoScreen.load();
+    } catch (_) {}
+  }
+
+  function handleH264Frame(isConfig, isKey, ptsUs, nal) {
+    if (!hasFrame) scheduleH264Watchdog();
+    if (isConfig) {
+      h264ConfigBytes = new Uint8Array(nal);
+      if (preferredCodec === 'h264-webcodecs') {
+        configureWebCodecs();
+      } else if (preferredCodec === 'h264-mse') {
+        initMseFromConfig(h264ConfigBytes);
+      }
+      return;
+    }
+    if (preferredCodec === 'h264-webcodecs') {
+      decodeWithWebCodecs(isKey, ptsUs, nal);
+    } else if (preferredCodec === 'h264-mse') {
+      decodeWithMse(isKey, ptsUs, nal);
+    } else {
+      sendAck();
+    }
+  }
+
+  // 1) WebCodecs VideoDecoder (HTTPS / localhost, ultra-low latency)
+  function configureWebCodecs() {
+    try {
+      if (wcDecoder) {
+        try { wcDecoder.close(); } catch (_) {}
+      }
+      wcConfigured = false;
+      wcNeedKey = true;
+      setRenderMode('canvas');
+      wcDecoder = new VideoDecoder({
+        output: (frame) => {
+          try {
+            const w = frame.displayWidth || frame.codedWidth;
+            const h = frame.displayHeight || frame.codedHeight;
+            if (w > 0 && h > 0 && (canvas.width !== w || canvas.height !== h)) {
+              canvas.width = w;
+              canvas.height = h;
+              fit();
+            }
+            ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+            markFrame();
+          } finally {
+            frame.close();
+          }
+          sendAck();
+        },
+        error: () => {
+          fallbackH264ToJpeg();
+        },
+      });
+      const codecStr = extractAvcCodecString(h264ConfigBytes) || 'avc1.42E01F';
+      wcDecoder.configure({
+        codec: codecStr,
+        optimizeForLatency: true,
+        hardwareAcceleration: 'prefer-hardware',
+      });
+      wcConfigured = true;
+    } catch (_) {
+      fallbackH264ToJpeg();
+    }
+  }
+
+  function decodeWithWebCodecs(isKey, ptsUs, nal) {
+    if (!wcDecoder || !wcConfigured) {
+      if (h264ConfigBytes) configureWebCodecs();
+      if (!wcConfigured) {
+        sendAck();
+        return;
+      }
+    }
+    if (wcNeedKey) {
+      if (!isKey) {
+        sendAck();
+        return;
+      }
+      wcNeedKey = false;
+    }
+    try {
+      let payload = nal;
+      if (isKey && h264ConfigBytes && !containsSps(nal)) {
+        payload = new Uint8Array(h264ConfigBytes.length + nal.length);
+        payload.set(h264ConfigBytes, 0);
+        payload.set(nal, h264ConfigBytes.length);
+      }
+      wcDecoder.decode(new EncodedVideoChunk({
+        type: isKey ? 'key' : 'delta',
+        timestamp: ptsUs,
+        data: payload,
+      }));
+    } catch (_) {
+      fallbackH264ToJpeg();
+    }
+  }
+
+  // 2) Zero-dependency fMP4 MediaSource (works on plain HTTP LAN / FRP IP!)
+  function splitAnnexBNals(data) {
+    const nals = [];
+    let i = 0;
+    const len = data.length;
+    while (i < len) {
+      let startCodeLen = 0;
+      if (i + 3 < len && data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 0 && data[i + 3] === 1) {
+        startCodeLen = 4;
+      } else if (i + 2 < len && data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 1) {
+        startCodeLen = 3;
+      }
+      if (startCodeLen > 0) {
+        const nalStart = i + startCodeLen;
+        let nalEnd = len;
+        for (let j = nalStart; j + 2 < len; j++) {
+          if (data[j] === 0 && data[j + 1] === 0 && (data[j + 2] === 1 || (j + 3 < len && data[j + 2] === 0 && data[j + 3] === 1))) {
+            nalEnd = j;
+            break;
+          }
+        }
+        if (nalEnd > nalStart) {
+          nals.push(data.subarray(nalStart, nalEnd));
+        }
+        i = nalEnd;
+      } else {
+        i++;
+      }
+    }
+    return nals;
+  }
+
+  function containsSps(data) {
+    for (const n of splitAnnexBNals(data)) {
+      if ((n[0] & 0x1f) === 7) return true;
+    }
+    return false;
+  }
+
+  function extractAvcCodecString(configBytes) {
+    if (!configBytes) return null;
+    for (const n of splitAnnexBNals(configBytes)) {
+      if ((n[0] & 0x1f) === 7 && n.length >= 4) {
+        const hex = (b) => b.toString(16).toUpperCase().padStart(2, '0');
+        return 'avc1.' + hex(n[1]) + hex(n[2]) + hex(n[3]);
+      }
+    }
+    return null;
+  }
+
+  function mp4Box(type, ...parts) {
+    let size = 8;
+    for (const p of parts) size += p.length;
+    const out = new Uint8Array(size);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, size, false);
+    out[4] = type.charCodeAt(0);
+    out[5] = type.charCodeAt(1);
+    out[6] = type.charCodeAt(2);
+    out[7] = type.charCodeAt(3);
+    let offset = 8;
+    for (const p of parts) {
+      out.set(p, offset);
+      offset += p.length;
+    }
+    return out;
+  }
+
+  function u32(v) {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, v >>> 0, false);
+    return b;
+  }
+
+  function buildFmp4Init(sps, pps, width, height) {
+    const ftyp = mp4Box('ftyp', new Uint8Array([
+      0x69, 0x73, 0x6f, 0x35, // isom/iso5
+      0, 0, 0, 1,
+      0x69, 0x73, 0x6f, 0x35,
+      0x61, 0x76, 0x63, 0x31,
+      0x6d, 0x70, 0x34, 0x31,
+    ]));
+
+    const mvhd = mp4Box('mvhd', new Uint8Array([
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0x03, 0xe8, // timescale = 1000
+      0, 0, 0, 0,
+      0, 1, 0, 0, // rate 1.0
+      1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0x40, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 2, // next_track_ID
+    ]));
+
+    const tkhdPayload = new Uint8Array(84);
+    const tkDv = new DataView(tkhdPayload.buffer);
+    tkhdPayload[3] = 7; // flags: enabled|in_movie|in_preview
+    tkDv.setUint32(12, 1, false); // track_ID = 1
+    tkDv.setUint32(40, 0x00010000, false);
+    tkDv.setUint32(56, 0x00010000, false);
+    tkDv.setUint32(72, 0x40000000, false);
+    tkDv.setUint32(76, (width & 0xffff) << 16, false);
+    tkDv.setUint32(80, (height & 0xffff) << 16, false);
+    const tkhd = mp4Box('tkhd', tkhdPayload);
+
+    const mdhd = mp4Box('mdhd', new Uint8Array([
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 1, 0x5f, 0x90, // timescale = 90000
+      0, 0, 0, 0,
+      0x55, 0xc4, 0, 0,
+    ]));
+
+    const hdlr = mp4Box('hdlr', new Uint8Array([
+      0, 0, 0, 0, 0, 0, 0, 0,
+      0x76, 0x69, 0x64, 0x65, // 'vide'
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0x56, 0x69, 0x64, 0x65, 0x6f, 0,
+    ]));
+
+    const vmhd = mp4Box('vmhd', new Uint8Array([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]));
+    const dref = mp4Box('dref', new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]), mp4Box('url ', new Uint8Array([0, 0, 0, 1])));
+    const dinf = mp4Box('dinf', dref);
+
+    const avcCBody = new Uint8Array(11 + sps.length + pps.length);
+    avcCBody[0] = 1;
+    avcCBody[1] = sps[1] || 0x42;
+    avcCBody[2] = sps[2] || 0xe0;
+    avcCBody[3] = sps[3] || 0x1f;
+    avcCBody[4] = 0xff; // 4-byte NAL length size
+    avcCBody[5] = 0xe1; // 1 SPS
+    avcCBody[6] = (sps.length >> 8) & 0xff;
+    avcCBody[7] = sps.length & 0xff;
+    avcCBody.set(sps, 8);
+    const pOff = 8 + sps.length;
+    avcCBody[pOff] = 1; // 1 PPS
+    avcCBody[pOff + 1] = (pps.length >> 8) & 0xff;
+    avcCBody[pOff + 2] = pps.length & 0xff;
+    avcCBody.set(pps, pOff + 3);
+    const avcC = mp4Box('avcC', avcCBody);
+
+    const avc1Head = new Uint8Array(78);
+    const aDv = new DataView(avc1Head.buffer);
+    aDv.setUint16(6, 1, false); // data_reference_index
+    aDv.setUint16(24, width, false);
+    aDv.setUint16(26, height, false);
+    aDv.setUint32(28, 0x00480000, false);
+    aDv.setUint32(32, 0x00480000, false);
+    aDv.setUint16(40, 1, false);
+    aDv.setUint16(74, 0x0018, false);
+    aDv.setInt16(76, -1, false);
+    const avc1 = mp4Box('avc1', avc1Head, avcC);
+
+    const stsd = mp4Box('stsd', new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]), avc1);
+    const emptyTbl = new Uint8Array(8);
+    const stbl = mp4Box(
+      'stbl', stsd,
+      mp4Box('stts', emptyTbl),
+      mp4Box('stsc', emptyTbl),
+      mp4Box('stsz', new Uint8Array(12)),
+      mp4Box('stco', emptyTbl)
+    );
+    const minf = mp4Box('minf', vmhd, dinf, stbl);
+    const mdia = mp4Box('mdia', mdhd, hdlr, minf);
+    const trak = mp4Box('trak', tkhd, mdia);
+
+    const trex = mp4Box('trex', new Uint8Array([
+      0, 0, 0, 0,
+      0, 0, 0, 1, // track_ID = 1
+      0, 0, 0, 1, // default_sample_description_index
+      0, 0, 0x0b, 0xb8, // default_sample_duration = 3000 (30fps @ 90kHz)
+      0, 0, 0, 0,
+      0, 0, 0, 0,
+    ]));
+    const mvex = mp4Box('mvex', trex);
+    const moov = mp4Box('moov', mvhd, trak, mvex);
+
+    const init = new Uint8Array(ftyp.length + moov.length);
+    init.set(ftyp, 0);
+    init.set(moov, ftyp.length);
+    return init;
+  }
+
+  function buildFmp4Fragment(seq, decodeTime90k, duration90k, isKey, annexBNal) {
+    const nals = splitAnnexBNals(annexBNal).filter((n) => {
+      const t = n[0] & 0x1f;
+      return t !== 7 && t !== 8 && t !== 6;
+    });
+    if (nals.length === 0) return null;
+    let payloadLen = 0;
+    for (const n of nals) payloadLen += 4 + n.length;
+    const mdatPayload = new Uint8Array(payloadLen);
+    const mDv = new DataView(mdatPayload.buffer);
+    let off = 0;
+    for (const n of nals) {
+      mDv.setUint32(off, n.length, false);
+      mdatPayload.set(n, off + 4);
+      off += 4 + n.length;
+    }
+
+    const mfhd = mp4Box('mfhd', new Uint8Array([0, 0, 0, 0]), u32(seq));
+    const tfhd = mp4Box('tfhd', new Uint8Array([0, 0x02, 0, 0, 0, 0, 0, 1])); // default-base-is-moof, track=1
+    const tfdtPayload = new Uint8Array(12);
+    tfdtPayload[0] = 1; // version 1 (64-bit decode time)
+    const tdDv = new DataView(tfdtPayload.buffer);
+    tdDv.setUint32(4, Math.floor(decodeTime90k / 4294967296), false);
+    tdDv.setUint32(8, decodeTime90k >>> 0, false);
+    const tfdt = mp4Box('tfdt', tfdtPayload);
+
+    const sampleFlags = isKey ? 0x02000000 : 0x01010000;
+    const trunPayload = new Uint8Array(24);
+    const trDv = new DataView(trunPayload.buffer);
+    trDv.setUint32(0, 0x00000701, false); // data-offset + sample-duration + sample-size + sample-flags
+    trDv.setUint32(4, 1, false); // sample_count = 1
+    // data_offset patched below
+    trDv.setUint32(12, Math.max(300, Math.min(duration90k, 45000)), false);
+    trDv.setUint32(16, payloadLen, false);
+    trDv.setUint32(20, sampleFlags, false);
+    const trun = mp4Box('trun', trunPayload);
+
+    const traf = mp4Box('traf', tfhd, tfdt, trun);
+    const moof = mp4Box('moof', mfhd, traf);
+    const dataOffset = moof.length + 8;
+    // Patch trun data_offset (12 bytes from start of trun inside moof)
+    const trunOffsetInMoof = moof.length - trun.length;
+    new DataView(moof.buffer).setInt32(trunOffsetInMoof + 16, dataOffset, false);
+
+    const mdat = mp4Box('mdat', mdatPayload);
+    const frag = new Uint8Array(moof.length + mdat.length);
+    frag.set(moof, 0);
+    frag.set(mdat, moof.length);
+    return frag;
+  }
+
+  function initMseFromConfig(configBytes) {
+    const nals = splitAnnexBNals(configBytes);
+    let sps = null, pps = null;
+    for (const n of nals) {
+      const t = n[0] & 0x1f;
+      if (t === 7) sps = n;
+      else if (t === 8) pps = n;
+    }
+    if (!sps || !pps) return;
+    const codecStr = extractAvcCodecString(configBytes) || 'avc1.42E01F';
+    const mime = 'video/mp4; codecs="' + codecStr + '"';
+    if (!MediaSource.isTypeSupported(mime)) {
+      fallbackH264ToJpeg();
+      return;
+    }
+    try {
+      const initSegment = buildFmp4Init(sps, pps, videoWidth || 540, videoHeight || 1170);
+      if (mseSource && mseBuffer && mseInitSent) {
+        mseQueue.push(initSegment);
+        flushMseQueue();
+        return;
+      }
+      resetH264Decoders();
+      h264ConfigBytes = configBytes;
+      mseSource = new MediaSource();
+      mseUrl = URL.createObjectURL(mseSource);
+      videoScreen.src = mseUrl;
+      setRenderMode('video');
+      mseSource.addEventListener('sourceopen', () => {
+        if (!mseSource || mseSource.readyState !== 'open') return;
+        try {
+          mseBuffer = mseSource.addSourceBuffer(mime);
+          mseBuffer.mode = 'segments';
+          mseBuffer.addEventListener('updateend', () => {
+            keepMseLowLatency();
+            flushMseQueue();
+          });
+          mseBuffer.addEventListener('error', () => fallbackH264ToJpeg());
+          mseInitSent = true;
+          mseQueue.unshift(initSegment);
+          flushMseQueue();
+          videoScreen.play().catch(() => {});
+        } catch (_) {
+          fallbackH264ToJpeg();
+        }
+      }, { once: true });
+    } catch (_) {
+      fallbackH264ToJpeg();
+    }
+  }
+
+  function flushMseQueue() {
+    if (!mseBuffer || mseBuffer.updating || mseQueue.length === 0) return;
+    if (!mseSource || mseSource.readyState !== 'open') return;
+    const chunk = mseQueue.shift();
+    try {
+      mseBuffer.appendBuffer(chunk);
+    } catch (_) {
+      fallbackH264ToJpeg();
+    }
+  }
+
+  function keepMseLowLatency() {
+    if (!mseBuffer || mseBuffer.updating) return;
+    try {
+      const b = videoScreen.buffered;
+      if (b.length === 0) return;
+      const end = b.end(b.length - 1);
+      const lag = end - videoScreen.currentTime;
+      if (lag > 0.16) {
+        videoScreen.currentTime = Math.max(0, end - 0.02);
+        videoScreen.playbackRate = 1.0;
+      } else if (lag > 0.06) {
+        videoScreen.playbackRate = 1.08;
+      } else if (videoScreen.playbackRate !== 1.0) {
+        videoScreen.playbackRate = 1.0;
+      }
+      if (videoScreen.paused) {
+        videoScreen.play().catch(() => {});
+      }
+      // Trim old buffer > 2.5s behind live edge to keep memory flat.
+      const start = b.start(0);
+      if (end - start > 3.5 && end - 2.0 > start) {
+        mseBuffer.remove(start, end - 2.0);
+      }
+      markFrame();
+    } catch (_) {}
+  }
+
+  function decodeWithMse(isKey, ptsUs, nal) {
+    if (!mseInitSent) {
+      if (h264ConfigBytes) initMseFromConfig(h264ConfigBytes);
+      sendAck();
+      return;
+    }
+    if (mseNeedKey) {
+      if (!isKey) {
+        sendAck();
+        return;
+      }
+      mseNeedKey = false;
+      mseBasePtsUs = ptsUs;
+      mseLastPtsUs = ptsUs;
+    }
+    const relPtsUs = Math.max(0, ptsUs - mseBasePtsUs);
+    const deltaUs = Math.max(8000, ptsUs - mseLastPtsUs);
+    mseLastPtsUs = ptsUs;
+    const decodeTime90k = Math.round(relPtsUs * 0.09);
+    const duration90k = Math.round(deltaUs * 0.09);
+    const frag = buildFmp4Fragment(mseSeq++, decodeTime90k, duration90k, isKey, nal);
+    if (frag) {
+      // Prevent unbounded queue growth if tab was backgrounded.
+      if (mseQueue.length > 6) {
+        mseQueue = [];
+        mseNeedKey = true;
+        safeSend({ t: 'keyframe' });
+      } else {
+        mseQueue.push(frag);
+        flushMseQueue();
+      }
+    }
+    sendAck();
+  }
+
+  function enqueueFrame(blob) {
+    if (pendingBlob !== null) {
+      // Drop superseded stale frame immediately and release its in-flight slot.
+      sendAck();
+    }
+    pendingBlob = blob;
+    if (!decodingFrame) {
+      drainFrames();
+    }
+  }
+
+  async function drainFrames() {
+    decodingFrame = true;
+    try {
+      while (pendingBlob !== null) {
+        const blob = pendingBlob;
+        pendingBlob = null;
+        await drawFrame(blob);
+        sendAck();
+      }
+    } finally {
+      decodingFrame = false;
+      if (pendingBlob !== null) {
+        drainFrames();
+      }
+    }
+  }
 
   async function drawFrame(blob) {
-    const seq = ++frameSeq;
     try {
       if (typeof createImageBitmap === 'function') {
         const bitmap = await createImageBitmap(blob);
-        if (seq < drawnSeq) {
-          if (bitmap.close) bitmap.close();
-          return;
-        }
-        drawnSeq = seq;
         if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
           canvas.width = bitmap.width;
           canvas.height = bitmap.height;
@@ -561,22 +1433,16 @@
         if (bitmap.close) bitmap.close();
         markFrame();
       } else {
-        await drawWithImage(blob, seq);
+        await drawWithImage(blob);
       }
     } catch (_) {}
   }
 
-  function drawWithImage(blob, seq) {
+  function drawWithImage(blob) {
     return new Promise((resolve) => {
       const url = URL.createObjectURL(blob);
       const img = new Image();
       img.onload = () => {
-        if (seq < drawnSeq) {
-          URL.revokeObjectURL(url);
-          resolve();
-          return;
-        }
-        drawnSeq = seq;
         if (canvas.width !== img.naturalWidth || canvas.height !== img.naturalHeight) {
           canvas.width = img.naturalWidth;
           canvas.height = img.naturalHeight;
@@ -598,6 +1464,7 @@
   function markFrame() {
     if (!hasFrame) {
       hasFrame = true;
+      clearTimeout(h264FallbackTimer);
       placeholder.style.display = 'none';
     }
   }
@@ -607,19 +1474,27 @@
     const pad = 20;
     const availableW = Math.max(1, rect.width - pad);
     const availableH = Math.max(1, rect.height - pad);
-    const ratio = canvas.width / Math.max(1, canvas.height);
+    const srcW = activeRenderMode === 'video' ? (videoScreen.videoWidth || videoWidth || 540) : canvas.width;
+    const srcH = activeRenderMode === 'video' ? (videoScreen.videoHeight || videoHeight || 1170) : canvas.height;
+    const ratio = srcW / Math.max(1, srcH);
     let w = availableW;
     let h = w / ratio;
     if (h > availableH) {
       h = availableH;
       w = h * ratio;
     }
-    canvas.style.width = Math.round(w) + 'px';
-    canvas.style.height = Math.round(h) + 'px';
+    const pxW = Math.round(w) + 'px';
+    const pxH = Math.round(h) + 'px';
+    canvas.style.width = pxW;
+    canvas.style.height = pxH;
+    videoScreen.style.width = pxW;
+    videoScreen.style.height = pxH;
   }
+  videoScreen.addEventListener('loadedmetadata', fit);
+  videoScreen.addEventListener('resize', fit);
   window.addEventListener('resize', () => {
     fit();
-    toggleInputMenu(false);
+    toggleActionMenu(false);
   });
 
   // ── control toggle ─────────────────────────────────────────────────
@@ -632,7 +1507,13 @@
     const next = !control;
     control = next;
     updateControl();
-    if (!next) hideCompose();
+    if (!next) {
+      endWheelGesture(true);
+      blurKbProxy();
+      hideCompose();
+    } else {
+      focusKbProxy();
+    }
     if (!safeSend({ t: 'control', enabled: next })) {
       control = !next;
       updateControl();
@@ -681,19 +1562,23 @@
 
   function toggleFpsMenu(forceOpen) {
     const open = forceOpen !== undefined ? forceOpen : fpsMenu.classList.contains('hidden');
-    if (open) toggleInputMenu(false);
+    if (open) {
+      toggleActionMenu(false);
+      const rect = btnFps.getBoundingClientRect();
+      fpsMenu.style.right = Math.max(10, Math.round(window.innerWidth - rect.right)) + 'px';
+    }
     fpsMenu.classList.toggle('hidden', !open);
     btnFps.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
 
-  function toggleInputMenu(forceOpen) {
-    const open = forceOpen !== undefined ? forceOpen : inputMenu.classList.contains('hidden');
+  function toggleActionMenu(forceOpen) {
+    const open = forceOpen !== undefined ? forceOpen : actionMenu.classList.contains('hidden');
     if (open) {
       toggleFpsMenu(false);
       const rect = btnKeys.getBoundingClientRect();
-      inputMenu.style.right = Math.max(10, Math.round(window.innerWidth - rect.right)) + 'px';
+      actionMenu.style.right = Math.max(10, Math.round(window.innerWidth - rect.right)) + 'px';
     }
-    inputMenu.classList.toggle('hidden', !open);
+    actionMenu.classList.toggle('hidden', !open);
     btnKeys.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
 
@@ -721,32 +1606,363 @@
     if (!fpsMenu.classList.contains('hidden') && !fpsMenu.contains(e.target) && e.target !== btnFps) {
       toggleFpsMenu(false);
     }
-    if (!inputMenu.classList.contains('hidden') && !inputMenu.contains(e.target) && e.target !== btnKeys) {
-      toggleInputMenu(false);
+    if (!actionMenu.classList.contains('hidden') && !actionMenu.contains(e.target) && e.target !== btnKeys) {
+      toggleActionMenu(false);
     }
   });
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (!fpsMenu.classList.contains('hidden')) toggleFpsMenu(false);
-      if (!inputMenu.classList.contains('hidden')) toggleInputMenu(false);
+      if (!fpsMenu.classList.contains('hidden')) {
+        toggleFpsMenu(false);
+        return;
+      }
+      if (!actionMenu.classList.contains('hidden')) {
+        toggleActionMenu(false);
+        return;
+      }
+      if (!settingsModal.classList.contains('hidden')) {
+        hideSettings();
+        return;
+      }
+      if (!appsModal.classList.contains('hidden')) {
+        hideAppsModal();
+        return;
+      }
+      if (!clipboardModal.classList.contains('hidden')) {
+        hideClipboardModal();
+        return;
+      }
+    }
+    if (e.target !== kbProxy && canUseDesktopKeyboard() && !isEditable(e.target)) {
+      if (handleDesktopKeydown(e)) {
+        focusKbProxy();
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        focusKbProxy();
+      }
     }
   });
+
+  // ── settings & home gestures ───────────────────────────────────────
+
+  function populateHomeActionSelect(selectEl) {
+    selectEl.innerHTML = '';
+    for (const item of HOME_ACTIONS) {
+      const opt = document.createElement('option');
+      opt.value = item.id;
+      opt.textContent = item.label;
+      selectEl.appendChild(opt);
+    }
+  }
+  populateHomeActionSelect(settingHomeDouble);
+  populateHomeActionSelect(settingHomeLong);
+
+  function homeActionShortLabel(id) {
+    const found = HOME_ACTIONS.find((a) => a.id === id);
+    return found ? found.shortLabel : '';
+  }
+
+  function updateHomeButtonHint() {
+    const parts = ['主页'];
+    if (homeDoubleAction !== 'none') parts.push('双击' + homeActionShortLabel(homeDoubleAction));
+    if (homeLongAction !== 'none') parts.push('长按' + homeActionShortLabel(homeLongAction));
+    const text = parts.join(' · ');
+    btnHome.title = text;
+    btnHome.setAttribute('aria-label', text);
+  }
+
+  function syncSettingsUi() {
+    const desktop = isDesktopMode();
+    settingInputMode.value = inputMode;
+    settingInputModeBadge.textContent = desktop ? '当前：电脑模式' : '当前：手机模式';
+    settingHomeDouble.value = homeDoubleAction;
+    settingHomeLong.value = homeLongAction;
+    settingWheelSpeed.value = String(wheelSpeed);
+    settingWheelReverse.checked = wheelReverse;
+    wheelSpeedGroup.classList.toggle('hidden', !desktop);
+    wheelReverseRow.classList.toggle('hidden', !desktop);
+    updateHomeButtonHint();
+    if (!desktop) {
+      endWheelGesture(true);
+      blurKbProxy();
+    }
+  }
+
+  if (desktopMediaQuery) {
+    const onPointerMediaChange = (e) => {
+      detectedDesktop = e.matches;
+      syncSettingsUi();
+    };
+    if (typeof desktopMediaQuery.addEventListener === 'function') {
+      desktopMediaQuery.addEventListener('change', onPointerMediaChange);
+    } else if (typeof desktopMediaQuery.addListener === 'function') {
+      desktopMediaQuery.addListener(onPointerMediaChange);
+    }
+  }
+
+  function showSettings() {
+    toggleFpsMenu(false);
+    toggleActionMenu(false);
+    blurKbProxy();
+    syncSettingsUi();
+    settingsModal.classList.remove('hidden');
+  }
+
+  function hideSettings() {
+    settingsModal.classList.add('hidden');
+    focusKbProxy();
+  }
+
+  $('settingsClose').addEventListener('click', hideSettings);
+  $('settingsReset').addEventListener('click', () => {
+    inputMode = DEFAULT_INPUT_MODE;
+    homeDoubleAction = DEFAULT_HOME_DOUBLE;
+    homeLongAction = DEFAULT_HOME_LONG;
+    wheelSpeed = DEFAULT_WHEEL_SPEED;
+    wheelReverse = DEFAULT_WHEEL_REVERSE;
+    storage.set('oc_web_input_mode', inputMode);
+    storage.set('oc_web_home_double', homeDoubleAction);
+    storage.set('oc_web_home_long', homeLongAction);
+    storage.set('oc_web_wheel_speed', String(wheelSpeed));
+    storage.set('oc_web_wheel_reverse', wheelReverse ? '1' : '0');
+    syncSettingsUi();
+    toast('已恢复默认设置');
+  });
+  settingsModal.addEventListener('click', (e) => {
+    if (e.target === settingsModal) hideSettings();
+  });
+
+  settingInputMode.addEventListener('change', () => {
+    inputMode = parseInputMode(settingInputMode.value);
+    storage.set('oc_web_input_mode', inputMode);
+    syncSettingsUi();
+    toast(isDesktopMode() ? '已切换为电脑模式（启用键鼠）' : '已切换为手机模式（仅触控）');
+  });
+
+  settingHomeDouble.addEventListener('change', () => {
+    homeDoubleAction = parseHomeAction(settingHomeDouble.value, DEFAULT_HOME_DOUBLE);
+    storage.set('oc_web_home_double', homeDoubleAction);
+    updateHomeButtonHint();
+  });
+  settingHomeLong.addEventListener('change', () => {
+    homeLongAction = parseHomeAction(settingHomeLong.value, DEFAULT_HOME_LONG);
+    storage.set('oc_web_home_long', homeLongAction);
+    updateHomeButtonHint();
+  });
+  settingWheelSpeed.addEventListener('change', () => {
+    wheelSpeed = parseWheelSpeed(settingWheelSpeed.value);
+    storage.set('oc_web_wheel_speed', String(wheelSpeed));
+  });
+  settingWheelReverse.addEventListener('change', () => {
+    wheelReverse = settingWheelReverse.checked;
+    storage.set('oc_web_wheel_reverse', wheelReverse ? '1' : '0');
+  });
+
+  function captureScreenshot() {
+    if (!hasFrame) {
+      toast('暂无画面可截图');
+      return;
+    }
+    try {
+      let targetCanvas = canvas;
+      if (activeRenderMode === 'video') {
+        const vw = videoScreen.videoWidth || videoWidth || 540;
+        const vh = videoScreen.videoHeight || videoHeight || 1170;
+        const off = document.createElement('canvas');
+        off.width = vw;
+        off.height = vh;
+        const octx = off.getContext('2d');
+        if (!octx) {
+          toast('截图失败');
+          return;
+        }
+        octx.drawImage(videoScreen, 0, 0, vw, vh);
+        targetCanvas = off;
+      }
+      const pad2 = (n) => String(n).padStart(2, '0');
+      const d = new Date();
+      const name = 'sillygirl-' +
+        d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' +
+        pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds()) + '.png';
+      if (typeof targetCanvas.toBlob === 'function') {
+        targetCanvas.toBlob((blob) => {
+          if (!blob) {
+            toast('截图失败');
+            return;
+          }
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          toast('已保存截图');
+        }, 'image/png');
+      } else {
+        const a = document.createElement('a');
+        a.href = targetCanvas.toDataURL('image/png');
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        toast('已保存截图');
+      }
+    } catch (_) {
+      toast('截图失败');
+    }
+  }
+
+  function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      } else {
+        const root = document.documentElement;
+        if (root.requestFullscreen) root.requestFullscreen().catch(() => toast('当前浏览器不支持全屏'));
+        else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+        else toast('当前浏览器不支持全屏');
+      }
+    } catch (_) {
+      toast('当前浏览器不支持全屏');
+    }
+  }
+
+  function runHomeAction(action) {
+    switch (action) {
+      case 'power':
+        if (key('power')) toast('已按电源键');
+        break;
+      case 'screenshot':
+        captureScreenshot();
+        break;
+      case 'apps':
+        showAppsModal();
+        break;
+      case 'clipboard':
+        showClipboardModal();
+        break;
+      case 'restart_app':
+        if (!connected) { toast('尚未连接'); return; }
+        if (safeSend({ t: 'restart_app' })) toast('正在重启当前应用…');
+        break;
+      case 'stop_app':
+        if (!connected) { toast('尚未连接'); return; }
+        if (safeSend({ t: 'stop_app' })) toast('正在强制停止当前应用…');
+        break;
+      case 'rotate_display':
+        if (!connected) { toast('尚未连接'); return; }
+        if (safeSend({ t: 'rotate_display' })) toast('正在切换横竖屏…');
+        break;
+      case 'refresh':
+        if (!connected) { toast('尚未连接'); return; }
+        if (safeSend({ t: 'keyframe' })) toast('已请求刷新画面');
+        break;
+      case 'recreate_display':
+        if (!connected) { toast('尚未连接'); return; }
+        if (!confirm('确认重置虚拟桌面？当前虚拟屏中的应用窗口将会关闭并重建桌面。')) return;
+        if (safeSend({ t: 'recreate_display' })) toast('正在重置虚拟桌面…');
+        break;
+      case 'vol_up':
+        if (key('vol_up')) toast('音量 +');
+        break;
+      case 'vol_down':
+        if (key('vol_down')) toast('音量 -');
+        break;
+      case 'compose':
+        showCompose();
+        break;
+      case 'fullscreen':
+        toggleFullscreen();
+        break;
+      case 'toggle_control':
+        btnControl.click();
+        break;
+      case 'wake_takeover':
+        if (!connected) {
+          toast('尚未连接');
+          return;
+        }
+        if (safeSend({ t: 'wake_takeover' })) toast('正在亮屏并接管…');
+        break;
+      default:
+        break;
+    }
+  }
 
   // ── navigation keys ────────────────────────────────────────────────
 
   function key(name) {
     if (!control) {
       toast('请先点击“远控”');
-      return;
+      return false;
     }
-    safeSend({ t: 'key', key: name });
+    return safeSend({ t: 'key', key: name });
   }
 
   $('btnBack').addEventListener('click', () => key('back'));
-  $('btnHome').addEventListener('click', () => key('home'));
-  $('btnPower').addEventListener('click', () => key('power'));
-  $('btnBackspace').addEventListener('click', () => key('del'));
+
+  const HOME_LONG_PRESS_MS = 500;
+  const HOME_DOUBLE_TAP_MS = 260;
+  let homePressTimer = 0;
+  let homeClickTimer = 0;
+  let homeLongPressed = false;
+
+  function cancelHomePressTimer() {
+    if (homePressTimer) {
+      clearTimeout(homePressTimer);
+      homePressTimer = 0;
+    }
+  }
+
+  function cancelHomeClickTimer() {
+    if (homeClickTimer) {
+      clearTimeout(homeClickTimer);
+      homeClickTimer = 0;
+    }
+  }
+
+  btnHome.addEventListener('pointerdown', (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    homeLongPressed = false;
+    cancelHomePressTimer();
+    if (homeLongAction === 'none') return;
+    homePressTimer = setTimeout(() => {
+      homePressTimer = 0;
+      homeLongPressed = true;
+      cancelHomeClickTimer();
+      runHomeAction(homeLongAction);
+      if (navigator.vibrate) {
+        try { navigator.vibrate(25); } catch (_) {}
+      }
+    }, HOME_LONG_PRESS_MS);
+  });
+  btnHome.addEventListener('pointerup', cancelHomePressTimer);
+  btnHome.addEventListener('pointercancel', cancelHomePressTimer);
+  btnHome.addEventListener('pointerleave', cancelHomePressTimer);
+  btnHome.addEventListener('click', () => {
+    if (homeLongPressed) {
+      homeLongPressed = false;
+      return;
+    }
+    if (homeDoubleAction === 'none') {
+      key('home');
+      return;
+    }
+    if (homeClickTimer) {
+      cancelHomeClickTimer();
+      runHomeAction(homeDoubleAction);
+    } else {
+      homeClickTimer = setTimeout(() => {
+        homeClickTimer = 0;
+        key('home');
+      }, HOME_DOUBLE_TAP_MS);
+    }
+  });
 
   // ── compose text ───────────────────────────────────────────────────
 
@@ -755,21 +1971,21 @@
       toast('请先点击“远控”');
       return;
     }
+    blurKbProxy();
     composeInput.value = '';
     compose.classList.remove('hidden');
-    setTimeout(() => {
-      try {
-        composeInput.focus({ preventScroll: true });
-      } catch (_) {
-        composeInput.focus();
-      }
-    }, 30);
+    try {
+      composeInput.focus({ preventScroll: true });
+    } catch (_) {
+      composeInput.focus();
+    }
   }
 
   function hideCompose() {
     if (compose.classList.contains('hidden')) return;
     compose.classList.add('hidden');
     composeInput.blur();
+    focusKbProxy();
   }
 
   function sendComposedText() {
@@ -792,30 +2008,22 @@
     toast('已发送');
   }
 
-  function requestAndroidKeyboard() {
-    if (!control) {
-      toast('请先点击“远控”');
-      return;
-    }
-    if (!safeSend({ t: 'show_ime' })) {
-      toast('发送失败，请检查连接');
-    }
-  }
-
   btnKeys.addEventListener('click', (e) => {
     e.stopPropagation();
-    toggleInputMenu();
+    toggleActionMenu();
   });
-  $('inputOptionText').addEventListener('click', (e) => {
-    e.stopPropagation();
-    toggleInputMenu(false);
-    showCompose();
-  });
-  $('inputOptionAndroidIme').addEventListener('click', (e) => {
-    e.stopPropagation();
-    toggleInputMenu(false);
-    requestAndroidKeyboard();
-  });
+  for (const item of actionMenuItems) {
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const action = item.dataset.action;
+      toggleActionMenu(false);
+      if (action === 'settings') {
+        showSettings();
+      } else {
+        runHomeAction(action);
+      }
+    });
+  }
   $('composeSend').addEventListener('click', sendComposedText);
   $('composeCancel').addEventListener('click', hideCompose);
 
@@ -832,10 +2040,301 @@
     if (e.target === compose) hideCompose();
   });
 
+  // ── app switcher modal ─────────────────────────────────────────────
+
+  let cachedApps = [];
+
+  function renderAppList() {
+    const q = appSearchInput.value.trim().toLowerCase();
+    const list = q
+      ? cachedApps.filter((a) =>
+          (a.label && a.label.toLowerCase().includes(q)) ||
+          (a.pkg && a.pkg.toLowerCase().includes(q))
+        )
+      : cachedApps;
+    appListEl.innerHTML = '';
+    if (!list.length) {
+      const empty = document.createElement('div');
+      empty.className = 'app-empty';
+      empty.textContent = cachedApps.length ? '未找到匹配的应用' : '暂无可启动的应用';
+      appListEl.appendChild(empty);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const app of list) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'app-item' + (app.top ? ' top' : '');
+      const info = document.createElement('div');
+      info.className = 'app-item-info';
+      const name = document.createElement('span');
+      name.className = 'app-item-name';
+      name.textContent = app.label || app.pkg;
+      const pkg = document.createElement('span');
+      pkg.className = 'app-item-pkg';
+      pkg.textContent = app.pkg;
+      info.appendChild(name);
+      info.appendChild(pkg);
+      btn.appendChild(info);
+      if (app.top) {
+        const badge = document.createElement('span');
+        badge.className = 'app-badge';
+        badge.textContent = '当前';
+        btn.appendChild(badge);
+      } else if (app.system) {
+        const badge = document.createElement('span');
+        badge.className = 'app-badge sys';
+        badge.textContent = '系统';
+        btn.appendChild(badge);
+      }
+      btn.addEventListener('click', () => {
+        if (!connected) { toast('尚未连接'); return; }
+        if (safeSend({ t: 'launch_app', pkg: app.pkg })) {
+          toast('正在打开 ' + (app.label || app.pkg) + '…');
+          hideAppsModal();
+        }
+      });
+      frag.appendChild(btn);
+    }
+    appListEl.appendChild(frag);
+  }
+
+  function requestAppList() {
+    if (!connected) {
+      toast('尚未连接');
+      return;
+    }
+    appListEl.innerHTML = '<div class="app-empty">正在加载应用列表…</div>';
+    safeSend({ t: 'list_apps' });
+  }
+
+  function showAppsModal() {
+    if (!connected) {
+      toast('尚未连接');
+      return;
+    }
+    blurKbProxy();
+    appSearchInput.value = '';
+    appsModal.classList.remove('hidden');
+    requestAppList();
+    try {
+      appSearchInput.focus({ preventScroll: true });
+    } catch (_) {
+      appSearchInput.focus();
+    }
+  }
+
+  function hideAppsModal() {
+    if (appsModal.classList.contains('hidden')) return;
+    appsModal.classList.add('hidden');
+    appSearchInput.blur();
+    focusKbProxy();
+  }
+
+  appSearchInput.addEventListener('input', renderAppList);
+  $('appsRefresh').addEventListener('click', requestAppList);
+  $('appsClose').addEventListener('click', hideAppsModal);
+  appsModal.addEventListener('click', (e) => {
+    if (e.target === appsModal) hideAppsModal();
+  });
+
+  // ── clipboard sync modal ───────────────────────────────────────────
+
+  let clipboardPullFeedback = false;
+
+  function showClipboardModal() {
+    if (!connected) {
+      toast('尚未连接');
+      return;
+    }
+    blurKbProxy();
+    clipboardPullFeedback = false;
+    clipboardModal.classList.remove('hidden');
+    safeSend({ t: 'get_clipboard' });
+    try {
+      clipboardInput.focus({ preventScroll: true });
+    } catch (_) {
+      clipboardInput.focus();
+    }
+  }
+
+  function hideClipboardModal() {
+    if (clipboardModal.classList.contains('hidden')) return;
+    clipboardModal.classList.add('hidden');
+    clipboardInput.blur();
+    focusKbProxy();
+  }
+
+  $('clipPull').addEventListener('click', () => {
+    if (!connected) { toast('尚未连接'); return; }
+    clipboardPullFeedback = true;
+    safeSend({ t: 'get_clipboard' });
+  });
+
+  $('clipCopyLocal').addEventListener('click', async () => {
+    const val = clipboardInput.value;
+    if (!val) {
+      toast('没有可复制的内容');
+      return;
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(val);
+        toast('已复制到本机剪贴板');
+        return;
+      }
+    } catch (_) {}
+    try {
+      clipboardInput.select();
+      const ok = document.execCommand('copy');
+      toast(ok ? '已复制到本机剪贴板' : '复制失败，请手动全选复制');
+    } catch (_) {
+      toast('复制失败，请手动全选复制');
+    }
+  });
+
+  $('clipPush').addEventListener('click', () => {
+    if (!connected) { toast('尚未连接'); return; }
+    if (safeSend({ t: 'set_clipboard', text: clipboardInput.value, paste: false })) {
+      hideClipboardModal();
+    }
+  });
+
+  $('clipPushPaste').addEventListener('click', () => {
+    if (!connected) { toast('尚未连接'); return; }
+    if (safeSend({ t: 'set_clipboard', text: clipboardInput.value, paste: true })) {
+      hideClipboardModal();
+    }
+  });
+
+  $('clipClose').addEventListener('click', hideClipboardModal);
+  clipboardModal.addEventListener('click', (e) => {
+    if (e.target === clipboardModal) hideClipboardModal();
+  });
+
+  // ── desktop keyboard proxy (auto-disabled in mobile mode) ──────────
+
+  const DESKTOP_KEY_MAP = {
+    Backspace: 'del',
+    Delete: 'forward_del',
+    Enter: 'enter',
+    Tab: 'tab',
+    Escape: 'escape',
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+    Home: 'move_home',
+    End: 'move_end',
+    PageUp: 'page_up',
+    PageDown: 'page_down',
+  };
+  const DESKTOP_CTRL_KEYS = new Set(['a', 'c', 'x', 'z', 'y']);
+
+  function canUseDesktopKeyboard() {
+    if (!isDesktopMode()) return false;
+    if (!connected || !control || !screenOn) return false;
+    if (!$('login').classList.contains('hidden')) return false;
+    if (!compose.classList.contains('hidden')) return false;
+    if (!appsModal.classList.contains('hidden')) return false;
+    if (!clipboardModal.classList.contains('hidden')) return false;
+    if (!settingsModal.classList.contains('hidden')) return false;
+    if (!actionMenu.classList.contains('hidden')) return false;
+    if (!fpsMenu.classList.contains('hidden')) return false;
+    return true;
+  }
+
+  function focusKbProxy() {
+    if (!canUseDesktopKeyboard()) {
+      blurKbProxy();
+      return;
+    }
+    if (document.activeElement !== kbProxy) {
+      try {
+        kbProxy.focus({ preventScroll: true });
+      } catch (_) {
+        kbProxy.focus();
+      }
+    }
+  }
+
+  function blurKbProxy() {
+    kbComposing = false;
+    kbProxy.value = '';
+    if (document.activeElement === kbProxy) {
+      kbProxy.blur();
+    }
+  }
+
+  function handleDesktopKeydown(e) {
+    if (!canUseDesktopKeyboard()) return false;
+    if (kbComposing || e.isComposing || e.keyCode === 229) return false;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && !e.altKey) {
+      const lower = (e.key || '').toLowerCase();
+      if (lower === 'v') {
+        // Let native paste event fire so clipboardData works over HTTP LAN too.
+        return false;
+      }
+      if (DESKTOP_CTRL_KEYS.has(lower)) {
+        e.preventDefault();
+        key('ctrl+' + lower);
+        return true;
+      }
+      return false;
+    }
+    if (e.altKey) return false;
+    const mapped = DESKTOP_KEY_MAP[e.key];
+    if (mapped) {
+      e.preventDefault();
+      key(mapped);
+      return true;
+    }
+    return false;
+  }
+
+  kbProxy.addEventListener('compositionstart', () => {
+    kbComposing = true;
+  });
+
+  kbProxy.addEventListener('compositionend', (e) => {
+    kbComposing = false;
+    const text = kbProxy.value || (e && e.data) || '';
+    kbProxy.value = '';
+    if (text && canUseDesktopKeyboard()) {
+      sendText(text);
+    }
+  });
+
+  kbProxy.addEventListener('input', (e) => {
+    if (kbComposing || (e && e.isComposing)) return;
+    const text = kbProxy.value;
+    kbProxy.value = '';
+    if (text && canUseDesktopKeyboard()) {
+      sendText(text);
+    }
+  });
+
+  kbProxy.addEventListener('paste', (e) => {
+    if (!canUseDesktopKeyboard()) return;
+    e.preventDefault();
+    const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
+    kbProxy.value = '';
+    if (text) {
+      if (sendText(text)) toast('已粘贴到虚拟桌面');
+    } else {
+      key('ctrl+v');
+    }
+  });
+
+  kbProxy.addEventListener('keydown', (e) => {
+    handleDesktopKeydown(e);
+  });
+
   // ── pointer / touch ────────────────────────────────────────────────
 
   function normalize(event) {
-    const rect = canvas.getBoundingClientRect();
+    const rect = activeScreenEl().getBoundingClientRect();
     return {
       x: Math.min(1, Math.max(0, (event.clientX - rect.left) / Math.max(1, rect.width))),
       y: Math.min(1, Math.max(0, (event.clientY - rect.top) / Math.max(1, rect.height))),
@@ -899,27 +2398,141 @@
     }
   });
 
-  canvas.addEventListener('pointerdown', (event) => {
+  function clamp01(v, min, max) {
+    return Math.min(max, Math.max(min, v));
+  }
+
+  function endWheelGesture(cancelled) {
+    if (wheelRafId) {
+      cancelAnimationFrame(wheelRafId);
+      wheelRafId = 0;
+    }
+    if (!wheelActive) return;
+    wheelActive = false;
+    safeSend({ t: 'touch', a: cancelled ? 'cancel' : 'up', x: wheelCurX, y: wheelCurY });
+  }
+
+  function stepWheelGesture() {
+    wheelRafId = 0;
+    if (!wheelActive) return;
+    if (!connected || !control || !screenOn || pointerDown) {
+      endWheelGesture(true);
+      return;
+    }
+    const dx = wheelTargetX - wheelCurX;
+    const dy = wheelTargetY - wheelCurY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 0.0015) {
+      const factor = dist > 0.02 ? 0.45 : 1;
+      wheelCurX = clamp01(wheelCurX + dx * factor, 0.03, 0.97);
+      wheelCurY = clamp01(wheelCurY + dy * factor, 0.03, 0.97);
+      safeSend({ t: 'touch', a: 'move', x: wheelCurX, y: wheelCurY });
+    }
+    const idleMs = Date.now() - wheelLastEventAt;
+    if (dist <= 0.0015 && idleMs >= 95) {
+      endWheelGesture(false);
+      return;
+    }
+    wheelRafId = requestAnimationFrame(stepWheelGesture);
+  }
+
+  function handleScreenWheel(event) {
+    if (!isDesktopMode()) return;
+    if (event.ctrlKey) return;
+    event.preventDefault();
     if (connected && !screenOn) return;
     if (!control) {
-      toast('请先点击“远控”');
+      const now = Date.now();
+      if (now - wheelToastAt > 1500) {
+        wheelToastAt = now;
+        toast('请先点击“远控”');
+      }
       return;
     }
     if (pointerDown) return;
-    event.preventDefault();
-    pointerDown = true;
-    pointerId = event.pointerId;
-    last = normalize(event);
-    try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
-    safeSend({ t: 'touch', a: 'down', x: last.x, y: last.y });
-  });
 
-  canvas.addEventListener('pointermove', (event) => {
-    if (!pointerDown || event.pointerId !== pointerId) return;
-    event.preventDefault();
-    last = normalize(event);
-    scheduleMove();
-  });
+    const rect = activeScreenEl().getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const scale = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? rect.height * 0.75 : 1;
+    let rawDx = event.deltaX * scale;
+    let rawDy = event.deltaY * scale;
+    if (event.shiftKey && Math.abs(rawDx) < 0.01) {
+      rawDx = rawDy;
+      rawDy = 0;
+    }
+    if (Math.abs(rawDx) < 0.01 && Math.abs(rawDy) < 0.01) return;
+
+    const dir = wheelReverse ? 1 : -1;
+    const normDx = clamp01((rawDx * dir * wheelSpeed) / Math.max(240, rect.width), -0.35, 0.35);
+    const normDy = clamp01((rawDy * dir * wheelSpeed) / Math.max(360, rect.height), -0.35, 0.35);
+
+    const pt = normalize(event);
+    const anchorX = clamp01(pt.x, 0.12, 0.88);
+    const anchorY = clamp01(pt.y, 0.14, 0.86);
+
+    if (wheelActive) {
+      const nextX = wheelTargetX + normDx;
+      const nextY = wheelTargetY + normDy;
+      if (nextX < 0.05 || nextX > 0.95 || nextY < 0.05 || nextY > 0.95) {
+        endWheelGesture(false);
+      }
+    }
+
+    if (!wheelActive) {
+      wheelActive = true;
+      wheelAnchorX = anchorX;
+      wheelAnchorY = anchorY;
+      wheelCurX = wheelAnchorX;
+      wheelCurY = wheelAnchorY;
+      wheelTargetX = wheelAnchorX;
+      wheelTargetY = wheelAnchorY;
+      if (!safeSend({ t: 'touch', a: 'down', x: wheelCurX, y: wheelCurY })) {
+        wheelActive = false;
+        return;
+      }
+    }
+
+    wheelTargetX = clamp01(wheelTargetX + normDx, 0.04, 0.96);
+    wheelTargetY = clamp01(wheelTargetY + normDy, 0.04, 0.96);
+    wheelLastEventAt = Date.now();
+    if (!wheelRafId) {
+      wheelRafId = requestAnimationFrame(stepWheelGesture);
+    }
+  }
+
+  function bindPointerTarget(el) {
+    el.addEventListener('pointerdown', (event) => {
+      if (connected && !screenOn) return;
+      if (!control) {
+        toast('请先点击“远控”');
+        return;
+      }
+      if (pointerDown) return;
+      endWheelGesture(true);
+      event.preventDefault();
+      focusKbProxy();
+      pointerDown = true;
+      pointerId = event.pointerId;
+      last = normalize(event);
+      try { el.setPointerCapture(event.pointerId); } catch (_) {}
+      safeSend({ t: 'touch', a: 'down', x: last.x, y: last.y });
+    });
+
+    el.addEventListener('pointermove', (event) => {
+      if (!pointerDown || event.pointerId !== pointerId) return;
+      event.preventDefault();
+      last = normalize(event);
+      scheduleMove();
+    });
+
+    el.addEventListener('pointerup', (event) => endPointer(event, false));
+    el.addEventListener('pointercancel', (event) => endPointer(event, true));
+    el.addEventListener('wheel', handleScreenWheel, { passive: false });
+  }
+
+  bindPointerTarget(canvas);
+  bindPointerTarget(videoScreen);
 
   function scheduleMove() {
     if (moveQueued) return;
@@ -939,11 +2552,8 @@
     safeSend({ t: 'touch', a: cancelled ? 'cancel' : 'up', x: point.x, y: point.y });
   }
 
-  canvas.addEventListener('pointerup', (event) => endPointer(event, false));
-  canvas.addEventListener('pointercancel', (event) => endPointer(event, true));
-
   const isEditable = (target) =>
-    target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA');
+    target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
   document.addEventListener('contextmenu', (event) => {
     if (!isEditable(event.target)) event.preventDefault();
   });
@@ -965,6 +2575,15 @@
     el.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+
+  // ── boot (must run after all declarations and listeners are initialized) ──
+  updateFpsUi();
+  syncSettingsUi();
+  if (token) {
+    begin();
+  } else {
+    showLogin('');
   }
 })();
 </script>

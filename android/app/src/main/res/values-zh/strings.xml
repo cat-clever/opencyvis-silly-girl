@@ -151,6 +151,7 @@
     <string name="tool_handoff">请求用户操作</string>
     <string name="tool_parallel">并行工具调用</string>
     <string name="tool_web_remote">Web 远程桌面</string>
+    <string name="tool_proxy">双协议代理</string>
     <string name="tool_generic">工具调用</string>
     <string name="tool_failed">失败</string>
     <string name="tool_failed_duration">失败 · %1$s</string>
@@ -762,6 +763,12 @@
     <string name="home_image_only_instruction">描述要如何处理这张图片</string>
     <string name="home_image_start_only">只能在开始新任务时附带图片</string>
     <string name="home_image_load_failed">图片加载失败</string>
+    <string name="home_cd_pick_file">选择文件</string>
+    <string name="home_cd_remove_file">移除文件</string>
+    <string name="home_file_header">[附件文件]</string>
+    <string name="home_file_only_instruction">请查看并读取以下附件文件</string>
+    <string name="home_file_load_failed">文件读取失败：%1$s</string>
+    <string name="home_file_too_large">文件过大（单文件上限 100 MB）</string>
     <string name="drawer_search_hint">搜索对话内容…</string>
     <string name="drawer_empty_history">暂无对话</string>
     <string name="drawer_history_today">今天</string>
@@ -867,6 +874,8 @@
     <string name="input_tool_settings_desc">打开应用设置</string>
     <string name="input_tool_image">图片</string>
     <string name="input_tool_image_desc">从相册选择一张图片</string>
+    <string name="input_tool_file">文件</string>
+    <string name="input_tool_file_desc">选择任意文件并发送路径给 AI 读取</string>
     <string name="input_tool_browser">浏览器</string>
     <string name="input_tool_browser_desc">打开内置浏览器（与 Agent 共用同一会话）</string>
     <string name="browser_title">浏览器</string>
@@ -1551,6 +1560,25 @@
         <item>quick</item>
         <item>agent</item>
     </string-array>
+    <string name="pref_notification_listener_im_channel_title">推送 IM 通道</string>
+    <string-array name="notification_listener_im_channel_entries">
+        <item>自动（当前活跃或全部已配对）</item>
+        <item>全部已配对通道</item>
+        <item>Telegram</item>
+        <item>飞书</item>
+        <item>QQ</item>
+        <item>钉钉</item>
+    </string-array>
+    <string-array name="notification_listener_im_channel_values">
+        <item>auto</item>
+        <item>all</item>
+        <item>telegram</item>
+        <item>feishu</item>
+        <item>qq</item>
+        <item>dingtalk</item>
+    </string-array>
+    <string name="pref_notification_listener_im_channel_paired_suffix">（已配对）</string>
+    <string name="pref_notification_listener_im_channel_unpaired_suffix">（未配对）</string>
     <string name="pref_notification_listener_need_im_hint">请先启用并配对远程 IM（飞书 / Telegram / QQ），才能接收转发通知。</string>
 
     <!-- Startup & Background -->
@@ -1606,11 +1634,11 @@
     <!-- Backup & Migration -->
     <string name="pref_category_backup">备份与迁移</string>
     <string name="pref_export_config_title">导出全部配置（加密 ZIP）</string>
-    <string name="pref_export_config_summary">使用密钥将 AI、设置、IM、ACP、FRP、MCP、人设、技能、记忆与任务加密打包为 ZIP</string>
+    <string name="pref_export_config_summary">使用密钥将 AI、设置、IM、ACP、FRP、MCP、人设、技能、记忆、任务与会话加密打包为 ZIP</string>
     <string name="pref_import_config_title">导入配置</string>
     <string name="pref_import_config_summary">从加密 ZIP 或旧版 JSON 备份文件一键还原全部配置</string>
     <string name="backup_export_dialog_title">设置加密密钥</string>
-    <string name="backup_export_dialog_message">将使用 AES-256-GCM 把你的全部配置（AI 方案、通用设置、IM、ACP、Web 远程与 FRP、MCP、双协议代理隧道/节点/订阅与分流规则、人设与人设库、用户技能、记忆、例行任务、浏览器与沙盒设置）加密打包为 ZIP 文件。\n\n请输入自定义密钥或点击“随机生成密钥”，导入时需要此密钥解密：</string>
+    <string name="backup_export_dialog_message">将使用 AES-256-GCM 把你的全部配置（AI 方案、通用设置、IM、ACP、Web 远程与 FRP、MCP、双协议代理隧道/节点/订阅与分流规则、人设与人设库、用户技能、记忆、例行任务、历史会话、浏览器与沙盒设置）加密打包为 ZIP 文件。\n\n请输入自定义密钥或点击“随机生成密钥”，导入时需要此密钥解密：</string>
     <string name="backup_key_input_hint">请输入加密密钥（至少 4 位）</string>
     <string name="backup_generate_random_key">随机生成密钥</string>
     <string name="backup_key_generated_copied">已生成随机密钥并复制到剪贴板</string>
@@ -1628,7 +1656,7 @@
     <string name="backup_import_invalid_title">备份文件无效</string>
     <string name="backup_import_invalid_message">无法解析所选的备份文件：\n%1$s</string>
     <string name="backup_import_confirm_title">确认导入配置？</string>
-    <string name="backup_import_confirm_message">导出时间：%1$s\n来源版本：v%2$s\n\n备份内容：\n• 设置项：%3$d 项\n• AI 配置方案：%4$d 个\n• ACP 服务器：%5$d 个\n• MCP 服务器：%6$d 个\n• Soul 人设文件：%7$d 个\n• 长期记忆：%8$d 条\n• 例行/定时任务：%9$d 条\n• 浏览器书签：%10$d 条\n• 用户技能：%11$d 个\n• 双协议代理：内网隧道 %12$d 个 · 代理节点 %13$d 个 · 订阅 %14$d 个\n\n导入将覆盖当前已有配置，是否继续？</string>
+    <string name="backup_import_confirm_message">导出时间：%1$s\n来源版本：v%2$s\n\n备份内容：\n• 设置项：%3$d 项\n• AI 配置方案：%4$d 个\n• ACP 服务器：%5$d 个\n• MCP 服务器：%6$d 个\n• Soul 人设文件：%7$d 个\n• 长期记忆：%8$d 条\n• 例行/定时任务：%9$d 条\n• 浏览器书签：%10$d 条\n• 用户技能：%11$d 个\n• 双协议代理：内网隧道 %12$d 个 · 代理节点 %13$d 个 · 订阅 %14$d 个\n• 历史会话：%15$d 个（%16$d 条消息）\n\n导入将覆盖当前已有配置，是否继续？</string>
     <string name="backup_import_confirm_action">确认导入</string>
     <string name="backup_import_success_title">导入完成</string>
     <string name="backup_import_success_message">全部配置已还原。如果备份中启用了 IM 远程控制、Web 远程桌面/FRP 或定时任务，建议重启应用以确保后台服务按新配置生效。</string>
@@ -1640,6 +1668,7 @@
     <string name="pref_proxy_vpn_summary_off">未连接 · 独立管理 OpenVPN 与代理节点</string>
     <string name="pref_proxy_vpn_summary_connected">已连接 · %1$s</string>
     <string name="pref_proxy_vpn_summary_connecting">正在连接…</string>
+    <string name="pref_proxy_vpn_summary_paused">已暂停 · 点击可恢复连接</string>
     <string name="pref_proxy_vpn_summary_error">连接异常：%1$s</string>
 
     <string name="proxy_dashboard_title">双协议代理</string>
@@ -1651,8 +1680,10 @@
     <string name="proxy_status_disconnected">未连接</string>
     <string name="proxy_status_connecting">正在连接…</string>
     <string name="proxy_status_connected">已连接</string>
+    <string name="proxy_status_paused">已暂停</string>
     <string name="proxy_status_error">连接失败</string>
     <string name="proxy_action_connect">连接</string>
+    <string name="proxy_action_resume">恢复</string>
     <string name="proxy_action_disconnect">断开</string>
     <string name="proxy_action_manage">管理</string>
     <string name="proxy_action_preview_yaml">预览配置</string>

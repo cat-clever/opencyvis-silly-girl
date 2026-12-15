@@ -7,9 +7,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import android.graphics.Bitmap
@@ -78,10 +81,12 @@ import ai.sillygirl.schedule.ScheduleManager
 import ai.sillygirl.ui.MessageType
 import ai.sillygirl.ui.ToolCallPayload
 import ai.sillygirl.webremote.LanAddress
+import ai.sillygirl.webremote.WebAppEntry
 import ai.sillygirl.webremote.WebCapturedFrame
 import ai.sillygirl.webremote.WebDisplayInfo
 import ai.sillygirl.webremote.FrpClientManager
 import ai.sillygirl.webremote.FrpConfig
+import ai.sillygirl.webremote.H264StreamEncoder
 import ai.sillygirl.webremote.WebRemoteBridge
 import ai.sillygirl.webremote.WebRemoteServer
 import kotlinx.coroutines.CompletableDeferred
@@ -138,12 +143,29 @@ class AgentService : Service() {
             "power" to KeyEvent.KEYCODE_POWER,
             "enter" to KeyEvent.KEYCODE_ENTER,
             "del" to KeyEvent.KEYCODE_DEL,
+            "forward_del" to KeyEvent.KEYCODE_FORWARD_DEL,
             "tab" to KeyEvent.KEYCODE_TAB,
             "escape" to KeyEvent.KEYCODE_ESCAPE,
             "up" to KeyEvent.KEYCODE_DPAD_UP,
             "down" to KeyEvent.KEYCODE_DPAD_DOWN,
             "left" to KeyEvent.KEYCODE_DPAD_LEFT,
             "right" to KeyEvent.KEYCODE_DPAD_RIGHT,
+            "move_home" to KeyEvent.KEYCODE_MOVE_HOME,
+            "move_end" to KeyEvent.KEYCODE_MOVE_END,
+            "page_up" to KeyEvent.KEYCODE_PAGE_UP,
+            "page_down" to KeyEvent.KEYCODE_PAGE_DOWN,
+            "vol_up" to KeyEvent.KEYCODE_VOLUME_UP,
+            "vol_down" to KeyEvent.KEYCODE_VOLUME_DOWN,
+            "mute" to KeyEvent.KEYCODE_VOLUME_MUTE,
+        )
+
+        private val WEB_CTRL_KEY_MAP = mapOf(
+            "a" to KeyEvent.KEYCODE_A,
+            "c" to KeyEvent.KEYCODE_C,
+            "x" to KeyEvent.KEYCODE_X,
+            "v" to KeyEvent.KEYCODE_V,
+            "z" to KeyEvent.KEYCODE_Z,
+            "y" to KeyEvent.KEYCODE_Y,
         )
     }
 
@@ -264,6 +286,11 @@ class AgentService : Service() {
     // ── Web remote desktop ──────────────────────────────────────────────
 
     private var webRemoteServer: WebRemoteServer? = null
+    private val proxyToolExecutor by lazy {
+        ai.sillygirl.proxy.ProxyToolExecutor(
+            ai.sillygirl.proxy.AndroidProxyControlBackend(applicationContext)
+        )
+    }
     private val frpClientManager by lazy { FrpClientManager(applicationContext) }
     @Volatile
     private var webRemoteStartError: String? = null
@@ -300,6 +327,8 @@ class AgentService : Service() {
      */
     @Volatile
     private var webCreatedDisplay = false
+    @Volatile
+    private var webDisplayOrientationSwapped = false
     private val webDisplayLock = Any()
     private var webDisplayJob: Job? = null
 
@@ -332,16 +361,35 @@ class AgentService : Service() {
             }
         }
 
+        override fun waitForNextFrame(lastGeneration: Long, timeoutMs: Long): Long? {
+            val vdm = virtualDisplayManager ?: return null
+            return if (vdm.hasLocalDisplay && !vdm.isUsingExternalSurface) {
+                vdm.waitForNextFrame(lastGeneration, timeoutMs)
+            } else {
+                null
+            }
+        }
+
+        override fun supportsH264(): Boolean {
+            val vdm = virtualDisplayManager ?: return false
+            return vdm.hasLocalDisplay && !vdm.isUsingExternalSurface
+        }
+
+        override fun renderLatestFrameForH264(encoder: H264StreamEncoder): Long? {
+            val vdm = virtualDisplayManager ?: return null
+            if (!vdm.hasLocalDisplay || vdm.isUsingExternalSurface) return null
+            return vdm.renderLatestFrameTo { bitmap -> encoder.encodeBitmap(bitmap) }
+        }
+
         override fun captureFrame(maxWidth: Int, quality: Int): WebCapturedFrame? {
             val vdm = virtualDisplayManager ?: return null
             val displayId = vdm.displayId
             if (displayId < 0) return null
 
             if (vdm.hasLocalDisplay && !vdm.isUsingExternalSurface) {
-                val frame = vdm.captureLatestFrame()
-                if (frame != null) {
-                    val jpeg = encodeWebFrame(frame.bitmap, maxWidth, quality)
-                    if (jpeg != null) return WebCapturedFrame(jpeg, frame.generation)
+                val encoded = vdm.encodeLatestFrameJpeg(maxWidth, quality)
+                if (encoded != null) {
+                    return WebCapturedFrame(encoded.first, encoded.second)
                 }
             }
 
@@ -397,7 +445,17 @@ class AgentService : Service() {
             if (normalized == "home" && displayId >= 0 && launchConfiguredDefaultApp(displayId, b)) {
                 return true
             }
-            val keyCode = WEB_KEY_MAP[normalized] ?: return false
+            val isCtrlCombo = normalized.startsWith("ctrl+")
+            val keyCode = if (isCtrlCombo) {
+                WEB_CTRL_KEY_MAP[normalized.removePrefix("ctrl+")]
+            } else {
+                WEB_KEY_MAP[normalized]
+            } ?: return false
+            val metaState = if (isCtrlCombo) {
+                KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+            } else {
+                0
+            }
             val targetDisplayId = when {
                 displayId >= 0 -> displayId
                 normalized == "power" -> Display.DEFAULT_DISPLAY
@@ -405,11 +463,11 @@ class AgentService : Service() {
             }
             return try {
                 b.injectKeyEvent(
-                    KeyEvent.ACTION_DOWN, keyCode, 0, 0,
+                    KeyEvent.ACTION_DOWN, keyCode, 0, metaState,
                     targetDisplayId, INJECT_MODE_WAIT_FOR_FINISH
                 )
                 b.injectKeyEvent(
-                    KeyEvent.ACTION_UP, keyCode, 0, 0,
+                    KeyEvent.ACTION_UP, keyCode, 0, metaState,
                     targetDisplayId, INJECT_MODE_WAIT_FOR_FINISH
                 )
                 true
@@ -563,10 +621,204 @@ class AgentService : Service() {
                 virtualDisplayManager?.destroy()
                 virtualDisplayManager = null
                 webCreatedDisplay = false
+                webDisplayOrientationSwapped = false
             }
             Log.i(TAG, "Virtual display destroyed via web remote")
             return null
         }
+
+        override suspend fun listLaunchableApps(): Pair<String?, List<WebAppEntry>> =
+            withContext(Dispatchers.IO) {
+                val vdm = virtualDisplayManager
+                val topPkg = if (vdm != null && vdm.displayId >= 0) {
+                    runCatching { vdm.getTopTaskPackageOnDisplay(vdm.displayId) }.getOrNull()
+                } else {
+                    null
+                }
+                val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                val resolved = runCatching {
+                    packageManager.queryIntentActivities(launcherIntent, 0)
+                }.getOrDefault(emptyList())
+                val seen = HashSet<String>()
+                val entries = ArrayList<WebAppEntry>(resolved.size)
+                for (ri in resolved) {
+                    val pkg = ri.activityInfo?.packageName ?: continue
+                    if (pkg == this@AgentService.packageName || !seen.add(pkg)) continue
+                    val label = runCatching {
+                        ri.loadLabel(packageManager)?.toString()?.trim()
+                    }.getOrNull().orEmpty().ifBlank { pkg }
+                    val isSystem = ((ri.activityInfo?.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) != 0
+                    entries.add(
+                        WebAppEntry(
+                            packageName = pkg,
+                            label = label,
+                            isTop = pkg == topPkg,
+                            isSystem = isSystem,
+                        )
+                    )
+                }
+                entries.sortWith(
+                    compareByDescending<WebAppEntry> { it.isTop }
+                        .thenBy { it.isSystem }
+                        .thenBy { it.label.lowercase() }
+                )
+                topPkg to entries
+            }
+
+        override suspend fun launchAppOnDisplay(packageName: String): Pair<Boolean, String> =
+            withContext(Dispatchers.IO) {
+                val pkg = packageName.trim()
+                if (pkg.isEmpty()) return@withContext false to "包名无效"
+                val b = backend ?: runCatching { backendDeferred.await() }.getOrNull()
+                    ?: return@withContext false to "后端未就绪"
+                if (virtualDisplayManager?.isCreated != true) {
+                    synchronized(webDisplayLock) {
+                        createStandbyVirtualDisplay(b)
+                    }
+                }
+                val displayId = virtualDisplayManager?.displayId ?: -1
+                if (displayId < 0) return@withContext false to "虚拟桌面未创建"
+                val result = AppLauncher(this@AgentService, displayId, b).launchPackage(pkg)
+                if (result.packageName != null) {
+                    true to "已打开 ${resolveAppLabel(pkg)}"
+                } else {
+                    false to "打开失败：${result.description}"
+                }
+            }
+
+        override suspend fun stopOrRestartCurrentApp(restart: Boolean): Pair<Boolean, String> =
+            withContext(Dispatchers.IO) {
+                val b = backend ?: return@withContext false to "后端未就绪"
+                val vdm = virtualDisplayManager ?: return@withContext false to "虚拟桌面未创建"
+                val displayId = vdm.displayId
+                if (displayId < 0) return@withContext false to "虚拟桌面未创建"
+                val topPkg = runCatching { vdm.getTopTaskPackageOnDisplay(displayId) }.getOrNull()
+                if (topPkg.isNullOrBlank() || isHomePackage(topPkg)) {
+                    return@withContext false to "当前虚拟屏没有运行中的应用"
+                }
+                if (topPkg == this@AgentService.packageName) {
+                    return@withContext false to "不能停止傻妞自身"
+                }
+                val label = resolveAppLabel(topPkg)
+                val stopped = b.forceStopPackage(topPkg)
+                if (!stopped) {
+                    return@withContext false to "停止 $label 失败"
+                }
+                if (restart) {
+                    delay(300)
+                    val result = AppLauncher(this@AgentService, displayId, b).launchPackage(topPkg)
+                    if (result.packageName != null) {
+                        true to "已重启 $label"
+                    } else {
+                        false to "已停止 $label，但重新启动失败"
+                    }
+                } else {
+                    true to "已强制停止 $label"
+                }
+            }
+
+        override suspend fun getClipboardText(): Pair<Boolean, String> =
+            withContext(Dispatchers.Main) {
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        ?: return@withContext false to ""
+                    val clip = cm.primaryClip
+                    val text = if (clip != null && clip.itemCount > 0) {
+                        clip.getItemAt(0)?.coerceToText(this@AgentService)?.toString().orEmpty()
+                    } else {
+                        ""
+                    }
+                    true to text
+                } catch (e: Exception) {
+                    Log.w(TAG, "Web getClipboardText failed: ${e.message}")
+                    false to ""
+                }
+            }
+
+        override suspend fun setClipboardText(text: String, paste: Boolean): Pair<Boolean, String> {
+            val written = withContext(Dispatchers.Main) {
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        ?: return@withContext false
+                    cm.setPrimaryClip(ClipData.newPlainText("webremote", text))
+                    true
+                } catch (e: Exception) {
+                    Log.w(TAG, "Web setClipboardText failed: ${e.message}")
+                    false
+                }
+            }
+            if (!written) return false to "写入手机剪贴板失败"
+            if (!paste) return true to "已写入手机剪贴板"
+            delay(120)
+            val pasted = withContext(Dispatchers.IO) { injectKey("ctrl+v") }
+            return if (pasted) {
+                true to "已写入剪贴板并粘贴"
+            } else {
+                true to "已写入剪贴板（粘贴未生效）"
+            }
+        }
+
+        override suspend fun rotateVirtualDisplay(): Pair<Boolean, String> =
+            withContext(Dispatchers.IO) {
+                if (isBusy()) {
+                    return@withContext false to getString(R.string.web_remote_destroy_vd_busy)
+                }
+                val b = backend ?: runCatching { backendDeferred.await() }.getOrNull()
+                    ?: return@withContext false to "后端未就绪"
+                val prevPkg = virtualDisplayManager?.let { vdm ->
+                    val id = vdm.displayId
+                    if (id >= 0) runCatching { vdm.getTopTaskPackageOnDisplay(id) }.getOrNull() else null
+                }?.takeIf { it.isNotBlank() && !isHomePackage(it) && it != this@AgentService.packageName }
+
+                val created = synchronized(webDisplayLock) {
+                    webDisplayJob?.cancel()
+                    webDisplayJob = null
+                    virtualDisplayManager?.destroy()
+                    virtualDisplayManager = null
+                    webCreatedDisplay = false
+                    webDisplayOrientationSwapped = !webDisplayOrientationSwapped
+                    val ok = createStandbyVirtualDisplay(b)
+                    if (!ok) {
+                        webDisplayOrientationSwapped = !webDisplayOrientationSwapped
+                        createStandbyVirtualDisplay(b)
+                    }
+                    ok
+                }
+                if (!created) return@withContext false to "切换横竖屏失败"
+
+                val newVdm = virtualDisplayManager
+                val newDisplayId = newVdm?.displayId ?: -1
+                if (prevPkg != null && newDisplayId >= 0) {
+                    runCatching {
+                        AppLauncher(this@AgentService, newDisplayId, b).launchPackage(prevPkg)
+                    }
+                }
+                val isLandscape = (newVdm?.width ?: 0) > (newVdm?.height ?: 0)
+                true to if (isLandscape) "已切换为横屏" else "已切换为竖屏"
+            }
+
+        override suspend fun recreateVirtualDisplay(): Pair<Boolean, String> =
+            withContext(Dispatchers.IO) {
+                if (isBusy()) {
+                    return@withContext false to getString(R.string.web_remote_destroy_vd_busy)
+                }
+                val b = backend ?: runCatching { backendDeferred.await() }.getOrNull()
+                    ?: return@withContext false to "后端未就绪"
+                val created = synchronized(webDisplayLock) {
+                    webDisplayJob?.cancel()
+                    webDisplayJob = null
+                    virtualDisplayManager?.destroy()
+                    virtualDisplayManager = null
+                    webCreatedDisplay = false
+                    webDisplayOrientationSwapped = false
+                    createStandbyVirtualDisplay(b)
+                }
+                if (created) {
+                    true to "已重置虚拟桌面"
+                } else {
+                    false to "重置虚拟桌面失败"
+                }
+            }
 
         override fun onTooManyFailedAuthAttempts(attempts: Int, remoteAddress: String?) {
             if (::config.isInitialized) {
@@ -609,30 +861,6 @@ class AgentService : Service() {
         is AgentState.WaitingForHandoff -> "handoff"
         is AgentState.Error -> "error"
         else -> "idle"
-    }
-
-    private fun encodeWebFrame(bitmap: Bitmap, maxWidth: Int, quality: Int): ByteArray? {
-        var scaled: Bitmap? = null
-        var rgb: Bitmap? = null
-        return try {
-            scaled = if (maxWidth > 0 && bitmap.width > maxWidth) {
-                val height = (bitmap.height * (maxWidth.toFloat() / bitmap.width))
-                    .toInt()
-                    .coerceAtLeast(1)
-                Bitmap.createScaledBitmap(bitmap, maxWidth, height, true)
-            } else {
-                bitmap
-            }
-            rgb = ImageUtil.convertToRgb(scaled)
-            ImageUtil.toJpegBytes(rgb, quality)
-        } catch (e: Exception) {
-            Log.w(TAG, "Web frame encode failed: ${e.message}")
-            null
-        } finally {
-            if (rgb != null && rgb !== scaled) runCatching { rgb.recycle() }
-            if (scaled != null && scaled !== bitmap) runCatching { scaled.recycle() }
-            runCatching { bitmap.recycle() }
-        }
     }
 
     /** The name of the currently active backend (e.g. "system", "shizuku", "adb-direct"), or null. */
@@ -1166,6 +1394,10 @@ class AgentService : Service() {
                 onWebRemoteControl = { action ->
                     handleAiWebRemoteControl(action)
                 },
+                onProxyControl = { action ->
+                    val res = proxyToolExecutor.execute(action)
+                    res.ok to res.message
+                },
             )
             engine = newEngine
             currentInstruction = instruction
@@ -1238,7 +1470,7 @@ class AgentService : Service() {
             try {
                 val messages = historyRepo.getMessages(conversationId)
                 val transcript = AutoMemoryExtractor.buildTranscript(messages, finalResult)
-                if (transcript.length < 8) return@launch
+                if (!AutoMemoryExtractor.shouldExtract(transcript)) return@launch
 
                 client = createLlmClient()
                 val textClient = client as? TextCompletionClient ?: return@launch
@@ -1419,6 +1651,10 @@ class AgentService : Service() {
             },
             onWebRemoteControl = { action ->
                 handleAiWebRemoteControl(action)
+            },
+            onProxyControl = { action ->
+                val res = proxyToolExecutor.execute(action)
+                res.ok to res.message
             },
         )
         engine = newEngine
@@ -2686,12 +2922,28 @@ class AgentService : Service() {
         startWebRemote()
     }
 
+    private fun resolveAppLabel(packageName: String): String {
+        return runCatching {
+            val info = packageManager.getApplicationInfo(packageName, 0)
+            packageManager.getApplicationLabel(info)?.toString()?.trim()
+        }.getOrNull().orEmpty().ifBlank { packageName }
+    }
+
     private fun resolveVirtualDisplaySize(): VirtualDisplaySize.Spec {
         val dm = resources.displayMetrics
-        return VirtualDisplaySize.resolve(
+        val base = VirtualDisplaySize.resolve(
             mode = config.vdResolution,
             customWidth = config.vdCustomWidth,
             customHeight = config.vdCustomHeight,
+            physicalWidth = dm.widthPixels,
+            physicalHeight = dm.heightPixels,
+            physicalDpi = dm.densityDpi,
+        )
+        if (!webDisplayOrientationSwapped || base.width == base.height) return base
+        return VirtualDisplaySize.resolve(
+            mode = VirtualDisplaySize.MODE_CUSTOM,
+            customWidth = base.height,
+            customHeight = base.width,
             physicalWidth = dm.widthPixels,
             physicalHeight = dm.heightPixels,
             physicalDpi = dm.densityDpi,

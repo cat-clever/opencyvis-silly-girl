@@ -324,24 +324,35 @@ class ProxyDashboardActivity : BaseActivity() {
                 statusText.text = getString(R.string.proxy_status_connected)
                 connectBtn.text = getString(R.string.proxy_action_disconnect)
                 connectBtn.setBackgroundResource(R.drawable.bg_action_btn_danger)
+                connectBtn.setTextColor(ContextCompat.getColor(this, R.color.color_danger))
             }
             VpnConnectionState.CONNECTING -> {
                 statusDot.setBackgroundResource(R.drawable.bg_acp_status_dot_offline)
                 statusText.text = getString(R.string.proxy_status_connecting)
                 connectBtn.text = getString(R.string.proxy_action_disconnect)
                 connectBtn.setBackgroundResource(R.drawable.bg_action_btn)
+                connectBtn.setTextColor(ContextCompat.getColor(this, R.color.on_surface_medium))
+            }
+            VpnConnectionState.PAUSED -> {
+                statusDot.setBackgroundResource(R.drawable.bg_proxy_status_dot_connecting)
+                statusText.text = getString(R.string.proxy_status_paused)
+                connectBtn.text = getString(R.string.proxy_action_resume)
+                connectBtn.setBackgroundResource(R.drawable.bg_ai_primary_button)
+                connectBtn.setTextColor(ContextCompat.getColor(this, R.color.settings_on_accent))
             }
             VpnConnectionState.ERROR -> {
                 statusDot.setBackgroundResource(R.drawable.bg_acp_status_dot_offline)
                 statusText.text = getString(R.string.proxy_status_error)
                 connectBtn.text = getString(R.string.proxy_action_connect)
                 connectBtn.setBackgroundResource(R.drawable.bg_ai_primary_button)
+                connectBtn.setTextColor(ContextCompat.getColor(this, R.color.settings_on_accent))
             }
             VpnConnectionState.DISCONNECTED -> {
                 statusDot.setBackgroundResource(R.drawable.bg_acp_status_dot_offline)
                 statusText.text = getString(R.string.proxy_status_disconnected)
                 connectBtn.text = getString(R.string.proxy_action_connect)
                 connectBtn.setBackgroundResource(R.drawable.bg_ai_primary_button)
+                connectBtn.setTextColor(ContextCompat.getColor(this, R.color.settings_on_accent))
             }
         }
 
@@ -397,6 +408,7 @@ class ProxyDashboardActivity : BaseActivity() {
         val effectiveOvpnState = when {
             !hasInternal -> "disabled"
             status.state == VpnConnectionState.DISCONNECTED -> "disconnected"
+            status.state == VpnConnectionState.PAUSED -> "paused"
             status.state == VpnConnectionState.CONNECTING -> "connecting"
             status.state == VpnConnectionState.ERROR -> "error"
             !status.activeOpenVpnIp.isNullOrBlank() -> "connected"
@@ -420,6 +432,7 @@ class ProxyDashboardActivity : BaseActivity() {
         val effectiveClashState = when {
             !hasProxy -> "disabled"
             status.state == VpnConnectionState.DISCONNECTED -> "disconnected"
+            status.state == VpnConnectionState.PAUSED -> "paused"
             status.state == VpnConnectionState.CONNECTING -> "connecting"
             status.state == VpnConnectionState.ERROR -> "error"
             status.clashState in setOf("connected", "connecting", "error") -> status.clashState
@@ -446,7 +459,7 @@ class ProxyDashboardActivity : BaseActivity() {
 
     private fun trackStateDotRes(state: String): Int = when (state) {
         "connected" -> R.drawable.bg_acp_status_dot_online
-        "connecting" -> R.drawable.bg_proxy_status_dot_connecting
+        "connecting", "paused" -> R.drawable.bg_proxy_status_dot_connecting
         "error" -> R.drawable.bg_proxy_status_dot_error
         else -> R.drawable.bg_acp_status_dot_offline
     }
@@ -454,6 +467,7 @@ class ProxyDashboardActivity : BaseActivity() {
     private fun trackStateLabel(state: String): String = when (state) {
         "connected" -> getString(R.string.proxy_status_connected)
         "connecting" -> getString(R.string.proxy_status_connecting)
+        "paused" -> getString(R.string.proxy_status_paused)
         "error" -> getString(R.string.proxy_status_error)
         "disconnected" -> getString(R.string.proxy_status_disconnected)
         else -> getString(R.string.proxy_track_disabled)

@@ -49,6 +49,7 @@ class SubAgentRunner(
     private val sendRemoteImRunner: (suspend (message: String, channel: String?) -> String)? = null,
     private val notifyUserRunner: (suspend (title: String, message: String, highPriority: Boolean) -> String)? = null,
     private val webRemoteRunner: (suspend (action: String) -> Pair<Boolean, String>)? = null,
+    private val proxyRunner: (suspend (action: Map<String, Any?>) -> Pair<Boolean, String>)? = null,
     private val acpRunner: (suspend (definition: SubAgentDefinition, task: String) -> SubAgentResult)? = null,
 ) {
 
@@ -138,6 +139,7 @@ class SubAgentRunner(
             sendRemoteImRunner = sendRemoteImRunner,
             notifyUserRunner = notifyUserRunner,
             webRemoteRunner = webRemoteRunner,
+            proxyRunner = proxyRunner,
             acpRunner = acpRunner,
         )
 
@@ -330,6 +332,11 @@ class SubAgentRunner(
                 }
                 webRemoteRunner?.invoke(normalized)?.second
                     ?: "Web remote control is not configured."
+            }
+
+            "proxy" -> {
+                proxyRunner?.invoke(action)?.second
+                    ?: "Dual-protocol proxy control is not configured."
             }
 
             "finish", "fail" -> "" // handled before dispatch

@@ -56,6 +56,20 @@ enum class AcpConnectionState {
     BUSY,
 }
 
+data class AcpProgress(
+    val kind: Kind,
+    val message: String,
+    val toolCalls: Int = 0,
+    val outputChars: Int = 0,
+) {
+    enum class Kind {
+        STATUS,
+        THOUGHT,
+        TOOL,
+        OUTPUT,
+    }
+}
+
 /**
  * Long-lived interactive ACP WebSocket session for [AcpConsoleActivity].
  * Supports multi-turn conversation, streaming updates, manual or automatic
@@ -194,6 +208,34 @@ class AcpInteractiveSession(
         }
     }
 
+    suspend fun connectSerialized(): String {
+        val mutex = AcpClient.mutexFor(server.url)
+        if (_state.value == AcpConnectionState.DISCONNECTED) {
+            _state.value = AcpConnectionState.CONNECTING
+        }
+        return try {
+            mutex.withLock {
+                if (webSocket != null &&
+                    sessionId != null &&
+                    (_state.value == AcpConnectionState.CONNECTED || _state.value == AcpConnectionState.BUSY)
+                ) {
+                    return@withLock sessionId ?: ""
+                }
+                connect()
+            }
+        } catch (e: CancellationException) {
+            if (webSocket == null && _state.value == AcpConnectionState.CONNECTING) {
+                _state.value = AcpConnectionState.DISCONNECTED
+            }
+            throw e
+        } catch (e: Exception) {
+            if (webSocket == null && _state.value == AcpConnectionState.CONNECTING) {
+                _state.value = AcpConnectionState.DISCONNECTED
+            }
+            throw e
+        }
+    }
+
     suspend fun startNewSession(): String {
         val ws = webSocket
         if (ws == null || _state.value == AcpConnectionState.DISCONNECTED) {
@@ -208,6 +250,62 @@ class AcpInteractiveSession(
         firstTurnSent = false
         _state.value = AcpConnectionState.CONNECTED
         return sid
+    }
+
+    suspend fun startNewSessionSerialized(): String {
+        val mutex = AcpClient.mutexFor(server.url)
+        if (_state.value == AcpConnectionState.DISCONNECTED) {
+            _state.value = AcpConnectionState.CONNECTING
+        }
+        return try {
+            mutex.withLock {
+                if (webSocket == null || _state.value == AcpConnectionState.DISCONNECTED ||
+                    _state.value == AcpConnectionState.CONNECTING
+                ) {
+                    connect()
+                } else {
+                    startNewSession()
+                }
+            }
+        } catch (e: CancellationException) {
+            if (webSocket == null && _state.value == AcpConnectionState.CONNECTING) {
+                _state.value = AcpConnectionState.DISCONNECTED
+            }
+            throw e
+        } catch (e: Exception) {
+            if (webSocket == null && _state.value == AcpConnectionState.CONNECTING) {
+                _state.value = AcpConnectionState.DISCONNECTED
+            }
+            throw e
+        }
+    }
+
+    suspend fun sendPromptSerialized(userText: String): String {
+        val mutex = AcpClient.mutexFor(server.url)
+        if (_state.value == AcpConnectionState.DISCONNECTED) {
+            _state.value = AcpConnectionState.CONNECTING
+        }
+        return try {
+            mutex.withLock {
+                if (webSocket == null || sessionId == null ||
+                    _state.value == AcpConnectionState.DISCONNECTED ||
+                    _state.value == AcpConnectionState.CONNECTING
+                ) {
+                    connect()
+                }
+                sendPrompt(userText)
+            }
+        } catch (e: CancellationException) {
+            if (webSocket == null && _state.value == AcpConnectionState.CONNECTING) {
+                _state.value = AcpConnectionState.DISCONNECTED
+            }
+            throw e
+        } catch (e: Exception) {
+            if (webSocket == null && _state.value == AcpConnectionState.CONNECTING) {
+                _state.value = AcpConnectionState.DISCONNECTED
+            }
+            throw e
+        }
     }
 
     suspend fun sendPrompt(userText: String): String {
@@ -539,8 +637,23 @@ class AcpClient(
         }
     }
 
-    suspend fun runTask(server: AcpServerConfig, task: String): SubAgentResult {
-        return mutexFor(server.url).withLock {
+    suspend fun runTask(
+        server: AcpServerConfig,
+        task: String,
+        onProgress: (suspend (AcpProgress) -> Unit)? = null,
+    ): SubAgentResult {
+        val mutex = mutexFor(server.url)
+        if (mutex.isLocked) {
+            runCatching {
+                onProgress?.invoke(
+                    AcpProgress(
+                        kind = AcpProgress.Kind.STATUS,
+                        message = "Waiting for active ACP session...",
+                    )
+                )
+            }
+        }
+        return mutex.withLock {
             val maxAttempts = 2
             var lastError: Exception? = null
             var lastToolCalls = 0
@@ -549,16 +662,85 @@ class AcpClient(
                 // Delegated runs from the main agent run headlessly, so autoApprove follows server setting
                 val session = AcpInteractiveSession(server, httpClient ?: httpClientFor(server))
                 val output = StringBuilder()
+                val thoughtBuffer = StringBuilder()
                 var toolCalls = 0
 
                 try {
-                    session.connect()
+                    runCatching {
+                        onProgress?.invoke(
+                            AcpProgress(
+                                kind = AcpProgress.Kind.STATUS,
+                                message = "Connecting to ${server.name}...",
+                            )
+                        )
+                    }
+                    val agentLabel = session.connect()
+                    runCatching {
+                        onProgress?.invoke(
+                            AcpProgress(
+                                kind = AcpProgress.Kind.STATUS,
+                                message = "Connected: $agentLabel",
+                            )
+                        )
+                    }
                     val collector = coroutineScope {
                         val collectJob = launch {
                             session.events.collect { event ->
                                 when (event) {
-                                    is AcpEvent.MessageChunk -> synchronized(output) { output.append(event.text) }
-                                    is AcpEvent.ToolUpdate -> if (event.isNewCall) toolCalls++
+                                    is AcpEvent.MessageChunk -> {
+                                        val chars = synchronized(output) {
+                                            output.append(event.text)
+                                            output.length
+                                        }
+                                        synchronized(thoughtBuffer) { thoughtBuffer.setLength(0) }
+                                        runCatching {
+                                            onProgress?.invoke(
+                                                AcpProgress(
+                                                    kind = AcpProgress.Kind.OUTPUT,
+                                                    message = "",
+                                                    toolCalls = toolCalls,
+                                                    outputChars = chars,
+                                                )
+                                            )
+                                        }
+                                    }
+                                    is AcpEvent.ThoughtChunk -> {
+                                        val snippet = synchronized(thoughtBuffer) {
+                                            thoughtBuffer.append(event.text)
+                                            if (thoughtBuffer.length > 600) {
+                                                thoughtBuffer.delete(0, thoughtBuffer.length - 600)
+                                            }
+                                            thoughtBuffer.toString().trim()
+                                        }
+                                        if (snippet.isNotEmpty()) {
+                                            val chars = synchronized(output) { output.length }
+                                            runCatching {
+                                                onProgress?.invoke(
+                                                    AcpProgress(
+                                                        kind = AcpProgress.Kind.THOUGHT,
+                                                        message = snippet,
+                                                        toolCalls = toolCalls,
+                                                        outputChars = chars,
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                    is AcpEvent.ToolUpdate -> {
+                                        if (event.isNewCall) toolCalls++
+                                        synchronized(thoughtBuffer) { thoughtBuffer.setLength(0) }
+                                        val chars = synchronized(output) { output.length }
+                                        runCatching {
+                                            onProgress?.invoke(
+                                                AcpProgress(
+                                                    kind = AcpProgress.Kind.TOOL,
+                                                    message = event.title,
+                                                    toolCalls = toolCalls,
+                                                    outputChars = chars,
+                                                )
+                                            )
+                                        }
+                                    }
                                     is AcpEvent.PermissionRequested -> {
                                         // Headless delegation cannot prompt interactively: obey server.autoApprove
                                         val optId = AcpProtocol.selectPermissionOptionId(
@@ -566,6 +748,18 @@ class AcpClient(
                                             server.autoApprove,
                                         )
                                         session.respondPermission(event.prompt.requestId, optId)
+                                        val decision = if (optId != null) "auto-approved" else "rejected"
+                                        val chars = synchronized(output) { output.length }
+                                        runCatching {
+                                            onProgress?.invoke(
+                                                AcpProgress(
+                                                    kind = AcpProgress.Kind.TOOL,
+                                                    message = "${event.prompt.title} ($decision)",
+                                                    toolCalls = toolCalls,
+                                                    outputChars = chars,
+                                                )
+                                            )
+                                        }
                                     }
                                     else -> Unit
                                 }

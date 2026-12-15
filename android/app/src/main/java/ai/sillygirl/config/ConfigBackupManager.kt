@@ -6,6 +6,8 @@ import androidx.appcompat.app.AppCompatDelegate
 import ai.sillygirl.AppIconManager
 import ai.sillygirl.db.AppDatabase
 import ai.sillygirl.db.BundledSkills
+import ai.sillygirl.db.ChatMessageEntity
+import ai.sillygirl.db.ConversationEntity
 import ai.sillygirl.db.GlobalMemoryEntity
 import ai.sillygirl.db.OpenVpnProfileEntity
 import ai.sillygirl.db.ProxyProfileEntity
@@ -21,6 +23,7 @@ import ai.sillygirl.proxy.VpnConnectionState
 import ai.sillygirl.proxy.VpnStatusStore
 import ai.sillygirl.soul.SoulIcon
 import ai.sillygirl.soul.SoulStore
+import ai.sillygirl.ui.MessageType
 import ai.sillygirl.update.AppUpdateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -52,7 +55,8 @@ import javax.crypto.spec.SecretKeySpec
  *   appearance/icon, ACP servers, browser settings, sandbox mirrors/DNS/mounts)
  * - File-backed configs (MCP servers, browser bookmarks, active SOUL.md & Soul library,
  *   user-installed skills and their scripts/assets)
- * - Room DB user configs (Global Memories, Routines/Schedules & user Skills metadata)
+ * - Room DB user configs (Global Memories, Routines/Schedules, Conversations & messages,
+ *   and user Skills metadata)
  *
  * Device-bound wireless ADB pairing keys (`adb_key`, `adb_connection`,
  * `setup_progress`) are intentionally excluded because ADB pairing is tied
@@ -118,6 +122,8 @@ object ConfigBackupManager {
         val proxyNodesCount: Int = 0,
         val proxySubscriptionsCount: Int = 0,
         val hasProxyState: Boolean = false,
+        val conversationsCount: Int = 0,
+        val messagesCount: Int = 0,
     )
 
     /**
@@ -221,6 +227,15 @@ object ConfigBackupManager {
                     proxySubsArr.put(serializeProxySubscription(sub))
                 }
                 root.put("proxySubscriptions", proxySubsArr)
+
+                val chatDao = db.chatDao()
+                val conversations = chatDao.getAllConversations()
+                val conversationsArr = JSONArray()
+                for (conv in conversations) {
+                    val messages = chatDao.getMessages(conv.id)
+                    conversationsArr.put(serializeConversation(conv, messages))
+                }
+                root.put("conversations", conversationsArr)
             } catch (_: Exception) {
                 // Keep export resilient even if DB is unavailable in isolated unit tests.
             }
@@ -443,6 +458,15 @@ object ConfigBackupManager {
         val proxySubscriptionsCount = root.optJSONArray("proxySubscriptions")?.length() ?: 0
         val hasProxyState = filesObj.has("proxy_selection_state") &&
             filesObj.optString("proxy_selection_state", "").isNotBlank()
+        val conversationsArr = root.optJSONArray("conversations")
+        val conversationsCount = conversationsArr?.length() ?: 0
+        var messagesCount = 0
+        if (conversationsArr != null) {
+            for (i in 0 until conversationsArr.length()) {
+                messagesCount += conversationsArr.optJSONObject(i)
+                    ?.optJSONArray("messages")?.length() ?: 0
+            }
+        }
 
         BackupSummary(
             formatVersion = version,
@@ -463,6 +487,8 @@ object ConfigBackupManager {
             proxyNodesCount = proxyNodesCount,
             proxySubscriptionsCount = proxySubscriptionsCount,
             hasProxyState = hasProxyState,
+            conversationsCount = conversationsCount,
+            messagesCount = messagesCount,
         )
     }
 
@@ -614,6 +640,12 @@ object ConfigBackupManager {
                         dao.upsert(entity)
                     }
                 }
+
+                val conversationsArr = root.optJSONArray("conversations")
+                if (conversationsArr != null) {
+                    val idMap = restoreConversations(db, conversationsArr)
+                    remapImChannelConversationIds(appContext, db, idMap)
+                }
             }
 
             val skillsArr = root.optJSONArray("skills")
@@ -710,6 +742,149 @@ object ConfigBackupManager {
             }
         }
         editor.commit()
+    }
+
+    private fun serializeConversation(
+        c: ConversationEntity,
+        messages: List<ChatMessageEntity>,
+    ): JSONObject = JSONObject().apply {
+        val safeStatus = if (c.status == "running") "stopped" else c.status
+        put("id", c.id)
+        put("title", c.title)
+        put("status", safeStatus)
+        put("createdAt", c.createdAt)
+        put("updatedAt", c.updatedAt)
+        put("pinned", c.pinned)
+        put("metricsJson", c.metricsJson ?: JSONObject.NULL)
+        put("source", ConversationEntity.normalizeSource(c.source))
+        val msgArr = JSONArray()
+        for (m in messages) {
+            if (m.type == MessageType.AGENT_SCREENSHOT.name && m.text.isBlank()) continue
+            msgArr.put(serializeMessage(m))
+        }
+        put("messages", msgArr)
+    }
+
+    private fun serializeMessage(m: ChatMessageEntity): JSONObject = JSONObject().apply {
+        put("type", m.type)
+        put("text", m.text)
+        put("timestamp", m.timestamp)
+        put("source", ConversationEntity.normalizeSource(m.source))
+        put("remoteChatId", m.remoteChatId ?: JSONObject.NULL)
+    }
+
+    private fun deserializeConversation(obj: JSONObject): ConversationEntity? {
+        val title = obj.optString("title", "")
+        val messagesArr = obj.optJSONArray("messages")
+        if (title.isBlank() && (messagesArr == null || messagesArr.length() == 0)) return null
+        val now = System.currentTimeMillis()
+        val rawStatus = obj.optString("status", "completed").ifBlank { "completed" }
+        val safeStatus = if (rawStatus == "running") "stopped" else rawStatus
+        return ConversationEntity(
+            id = 0L,
+            title = title,
+            status = safeStatus,
+            createdAt = obj.optLong("createdAt", now),
+            updatedAt = obj.optLong("updatedAt", now),
+            pinned = obj.optBoolean("pinned", false),
+            metricsJson = obj.optNullableString("metricsJson"),
+            source = ConversationEntity.normalizeSource(obj.optString("source", ConversationEntity.SOURCE_LOCAL)),
+        )
+    }
+
+    private fun deserializeMessage(obj: JSONObject, conversationId: Long): ChatMessageEntity? {
+        val type = obj.optString("type", "").trim()
+        if (type.isEmpty()) return null
+        val text = obj.optString("text", "")
+        if (type == MessageType.AGENT_SCREENSHOT.name && text.isBlank()) return null
+        return ChatMessageEntity(
+            id = 0L,
+            conversationId = conversationId,
+            type = type,
+            text = text,
+            timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+            source = ConversationEntity.normalizeSource(obj.optString("source", ConversationEntity.SOURCE_LOCAL)),
+            remoteChatId = obj.optNullableString("remoteChatId"),
+            imagePath = null,
+        )
+    }
+
+    private fun restoreConversations(
+        db: AppDatabase,
+        conversationsArr: JSONArray,
+    ): Map<Long, Long> {
+        val idMap = linkedMapOf<Long, Long>()
+        val chatDao = db.chatDao()
+        db.runInTransaction {
+            val existingByIdentity = chatDao.getAllConversations()
+                .associateBy { "${it.createdAt}|${ConversationEntity.normalizeSource(it.source)}|${it.title}" }
+                .toMutableMap()
+
+            for (i in 0 until conversationsArr.length()) {
+                val item = conversationsArr.optJSONObject(i) ?: continue
+                val entity = deserializeConversation(item) ?: continue
+                val oldId = item.optLong("id", 0L)
+                val identity = "${entity.createdAt}|${entity.source}|${entity.title}"
+                val existing = existingByIdentity[identity]
+
+                val targetId = if (existing != null) {
+                    chatDao.updateConversation(entity.copy(id = existing.id))
+                    chatDao.deleteMessagesForConversation(existing.id)
+                    existing.id
+                } else {
+                    val insertedId = chatDao.insertConversation(entity)
+                    existingByIdentity[identity] = entity.copy(id = insertedId)
+                    insertedId
+                }
+
+                if (oldId > 0L) {
+                    idMap[oldId] = targetId
+                }
+
+                val messagesArr = item.optJSONArray("messages")
+                if (messagesArr != null && messagesArr.length() > 0) {
+                    val messages = ArrayList<ChatMessageEntity>(messagesArr.length())
+                    for (j in 0 until messagesArr.length()) {
+                        val msgObj = messagesArr.optJSONObject(j) ?: continue
+                        deserializeMessage(msgObj, targetId)?.let { messages += it }
+                    }
+                    if (messages.isNotEmpty()) {
+                        chatDao.insertMessages(messages)
+                    }
+                }
+            }
+        }
+        return idMap
+    }
+
+    private fun remapImChannelConversationIds(
+        appContext: Context,
+        db: AppDatabase,
+        idMap: Map<Long, Long>,
+    ) {
+        val prefs = appContext.getSharedPreferences(ConfigRepository.PREFS_NAME, Context.MODE_PRIVATE)
+        val prefix = ConfigRepository.KEY_IM_LAST_CONV_PREFIX
+        val chatDao = db.chatDao()
+        var changed = false
+        val editor = prefs.edit()
+        for ((key, value) in prefs.all) {
+            if (!key.startsWith(prefix)) continue
+            val oldId = (value as? Number)?.toLong() ?: continue
+            val newId = idMap[oldId]
+            when {
+                newId != null && newId != oldId -> {
+                    editor.putLong(key, newId)
+                    changed = true
+                }
+                newId == null && (oldId <= 0L || !chatDao.conversationExists(oldId)) -> {
+                    editor.remove(key)
+                    changed = true
+                }
+            }
+        }
+        if (changed) {
+            editor.commit()
+        }
     }
 
     private fun serializeMemory(m: GlobalMemoryEntity): JSONObject = JSONObject().apply {

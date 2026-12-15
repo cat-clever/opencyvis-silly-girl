@@ -152,6 +152,13 @@ object LlmPrompts {
         val bodyExcerpt: String = "",
     )
 
+    /** Compact summary of an existing memory passed to the extractor to prevent duplicates. */
+    data class MemorySummary(
+        val key: String,
+        val value: String,
+        val category: String = "",
+    )
+
     /**
      * System prompt for the post-task memory extractor. The extractor is a
      * separate, tool-free call that mines durable user preferences/facts from a
@@ -166,16 +173,30 @@ object LlmPrompts {
         transcript: String,
         knownKeys: List<String>,
         knownSkills: List<SkillSummary> = emptyList(),
+        knownMemories: List<MemorySummary> = emptyList(),
     ): String {
-        val distinctKeys = knownKeys.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(40)
-        val keysBlock = if (distinctKeys.isEmpty()) {
+        val memoryLines = if (knownMemories.isNotEmpty()) {
+            knownMemories
+                .filter { it.key.isNotBlank() }
+                .distinctBy { it.key.trim().lowercase(Locale.ROOT) }
+                .take(40)
+                .map { mem ->
+                    val catPrefix = mem.category.trim().takeIf { it.isNotEmpty() }?.let { "[$it] " } ?: ""
+                    val valSnippet = mem.value.trim().replace(Regex("\\s+"), " ").take(120)
+                    if (valSnippet.isNotEmpty()) "- $catPrefix${mem.key.trim()}: $valSnippet"
+                    else "- $catPrefix${mem.key.trim()}"
+                }
+        } else {
+            knownKeys.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(40).map { "- $it" }
+        }
+        val keysBlock = if (memoryLines.isEmpty()) {
             ""
         } else if (isChinese()) {
-            "\n\n已有记忆键名（若为同一概念请复用这些键名，否则使用新键名）：\n" +
-                distinctKeys.joinToString("\n") { "- $it" }
+            "\n\n已有记忆（若含义已覆盖且用户未更新/纠正，请勿重复提取；若需更新同一概念请复用原键名）：\n" +
+                memoryLines.joinToString("\n")
         } else {
-            "\n\nExisting memory keys (reuse a key only for the same concept; otherwise pick a new key):\n" +
-                distinctKeys.joinToString("\n") { "- $it" }
+            "\n\nExisting memories (do NOT re-extract anything already covered unless the user updated or corrected it; reuse the same key when updating):\n" +
+                memoryLines.joinToString("\n")
         }
         val distinctSkills = knownSkills
             .filter { it.name.isNotBlank() }
@@ -218,49 +239,54 @@ object LlmPrompts {
     }
 
     private const val MEMORY_EXTRACTION_SYSTEM_EN =
-        "You extract long-term memories from an Android phone-control agent's conversation.\n" +
-            "Return ONLY a JSON array (no Markdown, no explanation) with 0-6 objects:\n" +
+        "You extract ONLY high-value, long-term memories from an Android phone-control agent's conversation.\n" +
+            "Most conversations contain NO durable memories — default to [] and prefer omitting over over-extracting.\n" +
+            "Return ONLY a JSON array (no Markdown, no explanation) with 0-4 objects:\n" +
             "[{\"key\":\"short stable key\",\"value\":\"concise durable fact\"," +
-            "\"category\":\"preference|profile|workflow|other\"}]\n\n" +
-            "Save only information that will still be useful in future sessions. " +
-            "Prioritize content the user explicitly stated, confirmed, or endorsed:\n" +
-            "- Personal profile facts (city, language, accessibility needs, accounts they use).\n" +
-            "- Preferences, habits, routines and workflows (e.g. \"always order from Meituan\", \"I prefer pickup\").\n" +
-            "- Stable constraints and standing instructions (e.g. \"never auto-pay\", \"remember this\", \"from now on...\").\n" +
-            "- Corrections or confirmations of earlier facts (e.g. \"yes, that's right\", \"not X, use Y\").\n\n" +
-            "Do NOT save:\n" +
-            "- Transient task state, current screen contents, prices, search results, one-off orders or messages.\n" +
+            "\"category\":\"preference|profile|workflow\"}]\n\n" +
+            "Extract ONLY when the item clearly belongs to one of the 3 categories AND is content the user explicitly stated, confirmed, or endorsed that will genuinely help future sessions:\n" +
+            "- preference: Explicit long-term preferences, habits, or standing constraints (e.g. \"always order from Meituan\", \"I prefer less ice\", \"never auto-pay\", \"from now on...\").\n" +
+            "- profile: Stable personal facts explicitly shared by the user (home city, language, accessibility needs, frequently used accounts/devices).\n" +
+            "- workflow: Reusable multi-step routines, user-taught methods, or explicit corrections (e.g. \"not X, always use Y\", \"every Monday check X and send to Y\").\n\n" +
+            "Do NOT save (return [] instead):\n" +
+            "- Temporary or one-off requests: checking weather/routes/prices, translating, calculating, searching, sending a message, placing a single order, setting a one-time alarm/reminder. NEVER infer a preference or profile from a one-off request (e.g. \"check Hangzhou weather\" does NOT mean the user lives in Hangzhou; \"order an Americano\" does NOT mean they always want Americano; \"message Alice on WeChat\" is not a preference).\n" +
+            "- Casual chat, greetings, one-off Q&A, temporary plans/trips/schedules (e.g. \"going to Shanghai tomorrow\"), or one-time troubleshooting/debugging.\n" +
+            "- Transient task state, current screen contents, prices, search results, completed action logs, or non-essential trivia that won't matter next week.\n" +
             "- The agent's own guesses, plans, or conclusions the user did not confirm.\n" +
             "- Passwords, PINs, verification codes, payment passwords, API keys, tokens, or any secret.\n" +
             "- Personal data the user did not explicitly provide or confirm.\n" +
-            "- Workflows, instructions, rules, or facts already covered by installed skills.\n\n" +
+            "- Facts already covered by existing memories (unless updated/corrected) or workflows/rules already covered by installed skills.\n\n" +
             "Rules:\n" +
+            "- Be strict: if a conversation is temporary, casual, or non-essential, return [].\n" +
             "- Keys are short, stable and reusable; the same concept must always use the same key.\n" +
             "- Values are concise (<=200 characters), factual and self-contained.\n" +
             "- Use the same language as the conversation.\n" +
-            "- If nothing qualifies, return []."
+            "- If nothing clearly qualifies, return []."
 
     private const val MEMORY_EXTRACTION_SYSTEM_ZH =
-        "你负责从 Android 手机操控 Agent 的对话中提取长期记忆。\n" +
-            "只输出 JSON 数组（不要 Markdown、不要解释），包含 0-6 个对象：\n" +
+        "你负责从 Android 手机操控 Agent 的对话中筛选极少数高价值的长期记忆。\n" +
+            "大多数对话都不需要提取记忆——默认输出 []，宁可漏提，绝不乱提。\n" +
+            "只输出 JSON 数组（不要 Markdown、不要解释），包含 0-4 个对象：\n" +
             "[{\"key\":\"简短稳定的键名\",\"value\":\"简洁的长期事实\"," +
-            "\"category\":\"preference|profile|workflow|other\"}]\n\n" +
-            "只保存未来会话仍然有用的信息，优先保存用户明确说出、确认或认可的内容：\n" +
-            "- 用户个人资料（城市、语言、无障碍需求、常用账号等）。\n" +
-            "- 偏好、习惯、例行流程和工作方式（如“都用美团点”“更喜欢自取”）。\n" +
-            "- 稳定的约束和长期指令（如“不要自动支付”“记住这个”“以后都这样”）。\n" +
-            "- 对既有事实的纠正或确认（如“对，就是这样”“不是 X，用 Y”）。\n\n" +
-            "不要保存：\n" +
-            "- 当前任务的临时状态、屏幕内容、价格、搜索结果、一次性订单或消息。\n" +
+            "\"category\":\"preference|profile|workflow\"}]\n\n" +
+            "仅当内容明确属于以下 3 类之一，且是用户明确说出、确认或认可、对未来会话真正有用的长期信息时才提取：\n" +
+            "- preference（用户偏好/约束）：用户明确表达的长期偏好、习惯或固定规则（如“以后都用美团点”“我习惯少冰无糖”“不要自动支付”“记住这个”）。\n" +
+            "- profile（个人资料）：用户明确告知的稳定个人信息（常住城市、语言偏好、无障碍需求、常用账号/设备等）。\n" +
+            "- workflow（工作流）：用户教过或确认过的可复用操作流程、固定步骤或明确纠正（如“不是 X，以后都用 Y”“每周一查日程发飞书”）。\n\n" +
+            "以下情况一律不要保存（直接输出 []）：\n" +
+            "- 临时性或一次性请求：查天气/路线/价格、翻译、计算、搜资料、发一条消息、下一次单、设临时闹钟/提醒等。绝对不要从一次性请求反推用户偏好或资料（例如“查明天杭州天气”≠用户住在杭州；“帮我点杯美式”≠用户长期偏好美式；“用微信给张三发消息”≠偏好）。\n" +
+            "- 闲聊、打招呼、一次性问答、临时安排/行程（如“明天去上海出差”“今晚吃火锅”）、一次性排错或功能测试。\n" +
+            "- 当前任务的临时状态、屏幕内容、价格、搜索结果、已完成的操作流水账，或下周就不再需要的非必要琐事。\n" +
             "- Agent 自己的猜测、计划或用户未确认的结论。\n" +
             "- 密码、PIN、验证码、支付密码、API key、token 或任何机密。\n" +
             "- 用户没有明确提供或确认的个人数据。\n" +
-            "- 已有技能（Skills）中已经包含的流程、指令、规则或用法，不要重复提取为记忆。\n\n" +
+            "- 已有记忆已经覆盖的内容（除非用户明确更新/纠正），以及已有技能（Skills）中已经包含的流程、指令、规则或用法。\n\n" +
             "规则：\n" +
+            "- 严格把关：临时性质、非偏好、非资料、非工作流、非必要的对话，必须返回 []。\n" +
             "- 键名简短、稳定、可复用；同一概念必须使用相同键名。\n" +
             "- 内容简洁（不超过 200 字）、事实化、可独立理解。\n" +
             "- 使用与对话相同的语言。\n" +
-            "- 没有符合条件的记忆时输出 []。"
+            "- 没有完全符合条件的记忆时输出 []。"
 
     /**
      * Expand a user-typed `/<skill-id> [task]` into an instruction the agent
@@ -598,14 +624,14 @@ Memory & Context Compaction:
   * memory(memory_action="enable" / "disable", memory_id or memory_key): toggle whether a memory is injected into future tasks.
 - When asked to organize, deduplicate, merge, review, edit, or clean up memories: call memory(memory_action="list") first, then batch memory update/delete/add calls in parallel as needed.
 - Temporary task info (e.g., prices during cross-app comparison, page state): use note in 'key: value' format, either standalone or attached as the note parameter on another action. Visible in all subsequent steps of this task.
-- Durable preferences, routines, or user-taught methods ("remember this", "from now on...", "yes, that's right", corrections): call remember(memory_key, memory_value, memory_category) or memory(memory_action="add" / "update") immediately. Never save passwords, PINs, verification codes, API keys, or secrets. (A post-task pass also extracts confirmed facts as a safety net, so save proactively.)
+- Durable preferences, routines, or user-taught methods ("remember this", "from now on...", "yes, that's right", corrections): call remember(memory_key, memory_value, memory_category) or memory(memory_action="add" / "update") immediately. Do NOT save one-off tasks, temporary requests, casual chat, passwords, PINs, verification codes, API keys, or secrets. (A post-task pass also extracts confirmed facts as a safety net, so save clear rules proactively.)
 - Earlier steps may be replaced by a CONTEXT_SUMMARY block; treat it as verified history and continue from the current screen without repeating completed steps.
 
 Routines & Schedules:
 - When the user asks to save, automate, or schedule a workflow ("save this", "do this every day", "run when I arrive at the office"), call save_routine.
 - When finishing a repeatable task (ordering food, daily checks, etc.), include suggested_routine_name and suggested_routine_icon in finish; omit for one-off tasks.
 
-Available actions: tap(x,y), open_app(app_name), list_apps(keyword), swipe(direction), key_event(key), type_text(text), wait, finish(reply), fail, ask_user(question, options, questions), handoff_user(handoff_reason), note, remember(memory_key,memory_value,memory_category), memory(memory_action,memory_id,memory_key,memory_new_key,memory_value,memory_category,memory_query,memory_enabled), save_routine(routine_name, routine_icon, schedule_type, schedule_time, schedule_repeat, schedule_interval, schedule_location, schedule_on_enter), shell(command, timeout_seconds), load_skill(skill_name), browser_use(browser_action, url, selector, text, coordinate_x, coordinate_y, direction, amount, script, user_agent, full_page), delegate(agent_name, task), acp(acp_server, task), send_remote_im(remote_im_message, remote_im_channel), notify_user(notify_title, notify_message, notify_priority), web_remote(web_remote_action)"""
+Available actions: tap(x,y), open_app(app_name), list_apps(keyword), swipe(direction), key_event(key), type_text(text), wait, finish(reply), fail, ask_user(question, options, questions), handoff_user(handoff_reason), note, remember(memory_key,memory_value,memory_category), memory(memory_action,memory_id,memory_key,memory_new_key,memory_value,memory_category,memory_query,memory_enabled), save_routine(routine_name, routine_icon, schedule_type, schedule_time, schedule_repeat, schedule_interval, schedule_location, schedule_on_enter), shell(command, timeout_seconds), load_skill(skill_name), browser_use(browser_action, url, selector, text, coordinate_x, coordinate_y, direction, amount, script, user_agent, full_page), delegate(agent_name, task), acp(acp_server, task), send_remote_im(remote_im_message, remote_im_channel), notify_user(notify_title, notify_message, notify_priority), web_remote(web_remote_action), proxy(proxy_action, proxy_log_lines, proxy_group, proxy_node, proxy_routing_mode)"""
 
     private const val SYSTEM_PROMPT_ZH = """你是 Android 手机操控助手。你通过观察屏幕截图，调用 phone_action 工具完成任务。
 
@@ -665,14 +691,14 @@ Linux 沙箱（shell）与技能（load_skill）：
   * `memory(memory_action="enable" / "disable", memory_id 或 memory_key)`：启用或禁用某条记忆。
 - 当用户要求整理、去重、合并、查看、编辑或删除记忆时：先调用 `memory(memory_action="list")` 列出全部条目，再在一轮中并行调用 `memory` 的 `update` / `delete` / `add` 完成整理。
 - 临时任务信息（如跨应用比价查到的价格、页面状态）：用 note（格式 'key: value'），可单独调用或作为其他操作的 note 参数附带，在本任务后续每一步可见。
-- 长期稳定的偏好、常用信息或用户教过的方法（如“记住这个”“以后都这样”“对，就是这样”或纠正你的操作）：立即调用 remember(memory_key, memory_value, memory_category) 或 memory(memory_action="add" / "update") 保存。不要保存密码、PIN、验证码、API key 或任何机密。（任务结束后还有自动提取作为兜底，但明确规则请主动保存。）
+- 长期稳定的偏好、常用信息或用户教过的方法（如“记住这个”“以后都这样”“对，就是这样”或纠正你的操作）：立即调用 remember(memory_key, memory_value, memory_category) 或 memory(memory_action="add" / "update") 保存。不要把一次性任务、临时请求、闲聊，或密码、PIN、验证码、API key 及任何机密写入长期记忆。（任务结束后还有自动提取作为兜底，但明确规则请主动保存。）
 - 较早的步骤可能被替换为 CONTEXT_SUMMARY 记忆块；请把它当作已验证的历史，从当前屏幕继续，不要重复已完成步骤。
 
 例行任务与定时：
 - 当用户要求保存操作以便复用、设置定时或自动化（如“存下来”“每天都这样做”“到公司后自动执行”）时，使用 save_routine。
 - 完成用户可能想定期重复的任务（如点餐、日常检查）时，在 finish 中附带 suggested_routine_name 和 suggested_routine_icon；明确的一次性任务不需要。
 
-可用操作：tap(x,y), open_app(app_name), list_apps(keyword), swipe(direction), key_event(key), type_text(text), wait, finish(reply), fail, ask_user(question, options, questions), handoff_user(handoff_reason), note, remember(memory_key,memory_value,memory_category), memory(memory_action,memory_id,memory_key,memory_new_key,memory_value,memory_category,memory_query,memory_enabled), save_routine(routine_name, routine_icon, schedule_type, schedule_time, schedule_repeat, schedule_interval, schedule_location, schedule_on_enter), shell(command, timeout_seconds), load_skill(skill_name), browser_use(browser_action, url, selector, text, coordinate_x, coordinate_y, direction, amount, script, user_agent, full_page), delegate(agent_name, task), acp(acp_server, task), send_remote_im(remote_im_message, remote_im_channel), notify_user(notify_title, notify_message, notify_priority), web_remote(web_remote_action)"""
+可用操作：tap(x,y), open_app(app_name), list_apps(keyword), swipe(direction), key_event(key), type_text(text), wait, finish(reply), fail, ask_user(question, options, questions), handoff_user(handoff_reason), note, remember(memory_key,memory_value,memory_category), memory(memory_action,memory_id,memory_key,memory_new_key,memory_value,memory_category,memory_query,memory_enabled), save_routine(routine_name, routine_icon, schedule_type, schedule_time, schedule_repeat, schedule_interval, schedule_location, schedule_on_enter), shell(command, timeout_seconds), load_skill(skill_name), browser_use(browser_action, url, selector, text, coordinate_x, coordinate_y, direction, amount, script, user_agent, full_page), delegate(agent_name, task), acp(acp_server, task), send_remote_im(remote_im_message, remote_im_channel), notify_user(notify_title, notify_message, notify_priority), web_remote(web_remote_action), proxy(proxy_action, proxy_log_lines, proxy_group, proxy_node, proxy_routing_mode)"""
 
     // ── Tool descriptions ───────────────────────────────────────────────
 
@@ -720,6 +746,11 @@ Linux 沙箱（shell）与技能（load_skill）：
         "notify_message" to "Body text for a local Android system notification (for notify_user)",
         "notify_priority" to "Optional priority for notify_user: 'normal' or 'high' (default 'high')",
         "web_remote_action" to "Web remote desktop control action (for web_remote): 'enable' (start web remote and return all URLs), 'disable' (stop web remote and FRP), 'enable_frp' (enable FRP tunnel), 'disable_frp' (disable FRP tunnel only), or 'status' (query status and all URLs)",
+        "proxy_action" to "Dual-protocol VPN proxy control action (for proxy): 'status' (query connection state, tracks, traffic, config), 'start' (connect VPN), 'stop' (disconnect VPN), 'pause' (temporarily suspend VPN while keeping profile selection), 'resume' (reconnect from paused), 'reload' (hot-reload config), 'enable_debug' (turn on debug logging), 'disable_debug' (turn off debug logging), 'get_logs' (read recent debug logs), 'clear_logs' (clear debug logs), 'list_profiles' (list configured OpenVPN/Mesh/Proxy/Subscription profiles and live groups), 'select_group' (switch a strategy group node), 'set_routing_mode' (change parallel/chain routing mode), or 'test_delay' (measure node/group latency)",
+        "proxy_log_lines" to "Optional number of recent debug log lines to return for proxy get_logs (default 120, max 500)",
+        "proxy_group" to "Strategy group name for proxy select_group or test_delay",
+        "proxy_node" to "Node name for proxy select_group or test_delay",
+        "proxy_routing_mode" to "Routing mode for proxy set_routing_mode: 'parallel', 'chain_ovpn_over_proxy', or 'chain_proxy_over_ovpn'",
         "routine_name" to "Short name for the routine (2-5 words), e.g. 'Check emails'",
         "routine_icon" to "Single emoji icon for the routine, e.g. '📧'",
         "routine_instruction" to "The instruction to save. If omitted, the current conversation's original instruction is used",
@@ -792,6 +823,11 @@ Linux 沙箱（shell）与技能（load_skill）：
         "notify_message" to "本地系统通知的正文内容（notify_user 时使用）",
         "notify_priority" to "notify_user 的优先级：'normal' 或 'high'（默认 'high'）",
         "web_remote_action" to "Web 远程桌面控制动作（web_remote 时使用）：'enable'（开启并返回所有访问链接）、'disable'（关闭 Web 远程及 FRP）、'enable_frp'（开启 FRP 内网穿透）、'disable_frp'（仅关闭 FRP 内网穿透）、'status'（查询状态和所有访问链接）",
+        "proxy_action" to "双协议代理控制动作（proxy 时使用）：'status'（查询连接状态、双轨状态、流量与配置）、'start'（开启/连接代理）、'stop'（关闭/断开代理）、'pause'（暂停代理，保留当前配置便于恢复）、'resume'（恢复代理连接）、'reload'（热重载配置）、'enable_debug'（开启 Debug 日志）、'disable_debug'（关闭 Debug 日志）、'get_logs'（获取最近 Debug 日志）、'clear_logs'（清空日志）、'list_profiles'（列出 OpenVPN/Mesh/代理节点/订阅配置及策略组）、'select_group'（切换策略组节点）、'set_routing_mode'（切换路由模式）、'test_delay'（测试节点或策略组延迟）",
+        "proxy_log_lines" to "proxy get_logs 获取的最近日志行数（可选，默认 120，最大 500）",
+        "proxy_group" to "proxy select_group 或 test_delay 使用的策略组名称",
+        "proxy_node" to "proxy select_group 或 test_delay 使用的节点名称",
+        "proxy_routing_mode" to "proxy set_routing_mode 使用的路由模式：'parallel'（分流并行）、'chain_ovpn_over_proxy'（OpenVPN 走代理链式）、'chain_proxy_over_ovpn'（代理走 OpenVPN 链式）",
         "routine_name" to "例行任务的简短名称（2-5个字），如 '查邮件'",
         "routine_icon" to "例行任务的 emoji 图标，如 '📧'",
         "routine_instruction" to "要保存的指令。省略时使用当前对话的原始指令",
