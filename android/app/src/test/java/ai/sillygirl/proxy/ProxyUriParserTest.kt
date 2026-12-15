@@ -64,4 +64,25 @@ class ProxyUriParserTest {
         assertTrue(exported.contains("Node-A"))
         assertTrue(exported.contains("Node-B"))
     }
+
+    @Test
+    fun parseIpv6LiteralHostsStripBrackets() {
+        val vless = ProxyUriParser.parseShareUri(
+            "vless://11111111-2222-3333-4444-555555555555@[240e:1234:5678::1]:443?security=tls&sni=example.com#V6-VLESS"
+        ).getOrThrow()
+        assertEquals("240e:1234:5678::1", vless.server)
+        assertTrue(vless.yamlSnippet.contains("server: \"240e:1234:5678::1\""))
+
+        val trojan = ProxyUriParser.parseShareUri(
+            "trojan://pass123@[240e:abcd::2]:8443?sni=tr.example.com#V6-Trojan"
+        ).getOrThrow()
+        assertEquals("240e:abcd::2", trojan.server)
+        assertTrue(trojan.yamlSnippet.contains("server: \"240e:abcd::2\""))
+
+        val hy2 = ProxyUriParser.parseShareUri(
+            "hy2://pass123@[240e:abcd::3]:8443?sni=hy.example.com#V6-HY2"
+        ).getOrThrow()
+        assertEquals("240e:abcd::3", hy2.server)
+        assertTrue(hy2.yamlSnippet.contains("server: \"240e:abcd::3\""))
+    }
 }

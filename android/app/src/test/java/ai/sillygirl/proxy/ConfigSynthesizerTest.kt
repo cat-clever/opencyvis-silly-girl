@@ -128,5 +128,19 @@ class ConfigSynthesizerTest {
         assertFalse(yaml.contains("ACTIVE_OPENVPN"))
         assertTrue(yaml.contains("GEOIP,CN,DIRECT,no-resolve"))
         assertTrue(yaml.contains("MATCH,ACTIVE_PROXY"))
+        assertTrue(yaml.contains("ipv6: true"))
+        assertTrue(yaml.contains("  ipv6: true"))
+        assertTrue(yaml.contains("fake-ip-range6: fc00::/18"))
+        assertTrue(yaml.contains("2400:3200::1"))
+
+        val v4OnlyYaml = ConfigSynthesizer.synthesize(
+            null,
+            proxy,
+            ActiveSelectionState(selectedProxyId = proxy.id, bypassCn = true, ipv6Enabled = false)
+        ).getOrThrow()
+        assertTrue(v4OnlyYaml.contains("ipv6: false"))
+        assertTrue(v4OnlyYaml.contains("  ipv6: false"))
+        assertFalse(v4OnlyYaml.contains("fake-ip-range6"))
+        assertFalse(v4OnlyYaml.contains("2400:3200::1"))
     }
 }

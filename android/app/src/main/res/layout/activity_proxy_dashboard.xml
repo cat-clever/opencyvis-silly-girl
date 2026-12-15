@@ -733,6 +733,46 @@
                     android:layout_height="wrap_content" />
             </LinearLayout>
 
+            <!-- IPv6 Dual-Stack Switch Card -->
+            <LinearLayout
+                android:id="@+id/row_ipv6_enabled"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:minHeight="66dp"
+                android:background="@drawable/bg_settings_card"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="12dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="12dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/proxy_ipv6_enabled_title"
+                        android:textAppearance="@style/TextAppearance.SillyGirl.SettingsTitle" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="@string/proxy_ipv6_enabled_summary"
+                        android:textAppearance="@style/TextAppearance.SillyGirl.SettingsSummary" />
+                </LinearLayout>
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/switch_ipv6_enabled"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
             <!-- Section: Kernel & GeoIP Data -->
             <TextView
                 android:layout_width="wrap_content"

@@ -71,6 +71,7 @@ class ProxyDashboardActivity : BaseActivity() {
     private lateinit var customRulesSummary: TextView
     private lateinit var bypassCnSwitch: SwitchMaterial
     private lateinit var ovpnGlobalSoloSwitch: SwitchMaterial
+    private lateinit var ipv6EnabledSwitch: SwitchMaterial
     private lateinit var autoReconnectSwitch: SwitchMaterial
     private lateinit var keepCpuAwakeSwitch: SwitchMaterial
     private lateinit var debugLogSwitch: SwitchMaterial
@@ -138,6 +139,7 @@ class ProxyDashboardActivity : BaseActivity() {
         customRulesSummary = findViewById(R.id.text_custom_rules_summary)
         bypassCnSwitch = findViewById(R.id.switch_bypass_cn)
         ovpnGlobalSoloSwitch = findViewById(R.id.switch_ovpn_global_solo)
+        ipv6EnabledSwitch = findViewById(R.id.switch_ipv6_enabled)
         autoReconnectSwitch = findViewById(R.id.switch_auto_reconnect)
         keepCpuAwakeSwitch = findViewById(R.id.switch_keep_cpu_awake)
         debugLogSwitch = findViewById(R.id.switch_debug_log)
@@ -204,6 +206,13 @@ class ProxyDashboardActivity : BaseActivity() {
         ovpnGlobalSoloSwitch.setOnCheckedChangeListener { _, isChecked ->
             if (suppressingSwitchEvents) return@setOnCheckedChangeListener
             repository.preferences.setOpenVpnGlobalWhenSolo(isChecked)
+            triggerHotReloadIfConnected()
+        }
+
+        findViewById<View>(R.id.row_ipv6_enabled).setOnClickListener { ipv6EnabledSwitch.toggle() }
+        ipv6EnabledSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressingSwitchEvents) return@setOnCheckedChangeListener
+            repository.preferences.setIpv6Enabled(isChecked)
             triggerHotReloadIfConnected()
         }
 
@@ -636,6 +645,7 @@ class ProxyDashboardActivity : BaseActivity() {
         suppressingSwitchEvents = true
         bypassCnSwitch.isChecked = sel.bypassCn
         ovpnGlobalSoloSwitch.isChecked = sel.openVpnGlobalWhenSolo
+        ipv6EnabledSwitch.isChecked = sel.ipv6Enabled
         autoReconnectSwitch.isChecked = sel.autoReconnect
         keepCpuAwakeSwitch.isChecked = sel.keepCpuAwake
         debugLogSwitch.isChecked = sel.debugLogEnabled
