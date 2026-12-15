@@ -52,6 +52,7 @@ object ConfigSynthesizer {
         val sb = StringBuilder()
         sb.appendLine("mixed-port: 7890")
         sb.appendLine("mode: rule")
+        sb.appendLine("ipv6: ${state.ipv6Enabled}")
         sb.appendLine("find-process-mode: off")
         sb.appendLine("log-level: $logLevel")
         sb.appendLine()
@@ -158,6 +159,7 @@ object ConfigSynthesizer {
         if (!sections.containsKey("mode")) {
             sb.appendLine("mode: rule")
         }
+        sb.appendLine("ipv6: ${state.ipv6Enabled}")
         sb.appendLine("find-process-mode: off")
         sb.appendLine("log-level: $logLevel")
 
@@ -185,8 +187,8 @@ object ConfigSynthesizer {
         for ((key, rawBlock) in sections) {
             when (key) {
                 "tun", "external-controller", "external-ui", "log-level", "find-process-mode",
-                "mixed-port", "port", "socks-port" -> {
-                    // Replaced by Android-managed TUN / JNI control / fixed local mixed-port: 7890
+                "mixed-port", "port", "socks-port", "ipv6" -> {
+                    // Replaced by Android-managed TUN / JNI control / fixed local mixed-port: 7890 / IPv6 enabled
                     continue
                 }
                 "dns" -> {
@@ -351,6 +353,7 @@ object ConfigSynthesizer {
         sb.appendLine("  mtu: 9000")
         sb.appendLine("  dns-hijack:")
         sb.appendLine("    - any:53")
+        sb.appendLine("    - tcp://any:53")
         sb.appendLine("  auto-route: false")
         sb.appendLine("  auto-redirect: false")
         sb.appendLine("  auto-detect-interface: false")
@@ -367,6 +370,7 @@ object ConfigSynthesizer {
         var hasListen = false
         var hasEnhancedMode = false
         var hasFakeIpRange = false
+        var hasFakeIpRange6 = false
 
         val lines = rawBlock.lines()
         for ((idx, line) in lines.withIndex()) {
@@ -386,8 +390,8 @@ object ConfigSynthesizer {
                     }
                     "ipv6" -> {
                         hasIpv6 = true
-                        // Android TUN currently routes IPv4 only; disable AAAA to prevent IPv6 leaks (e.g. api.telegram.org)
-                        out += "  ipv6: false"
+                        // Respect user IPv6 switch; when enabled, Android TUN also routes ::/0 into mihomo.
+                        out += "  ipv6: ${state.ipv6Enabled}"
                         continue
                     }
                     "listen" -> {
@@ -407,6 +411,13 @@ object ConfigSynthesizer {
                         out += "  fake-ip-range: 198.18.0.1/16"
                         continue
                     }
+                    "fake-ip-range6" -> {
+                        hasFakeIpRange6 = true
+                        if (state.ipv6Enabled) {
+                            out += line
+                        }
+                        continue
+                    }
                 }
             }
             out += line
@@ -415,10 +426,11 @@ object ConfigSynthesizer {
         // Insert missing Android-required DNS directives right after "dns:"
         val inserts = mutableListOf<String>()
         if (!hasEnable) inserts += "  enable: true"
-        if (!hasIpv6) inserts += "  ipv6: false"
+        if (!hasIpv6) inserts += "  ipv6: ${state.ipv6Enabled}"
         if (!hasListen) inserts += "  listen: 0.0.0.0:1053"
         if (!hasEnhancedMode) inserts += "  enhanced-mode: fake-ip"
         if (!hasFakeIpRange) inserts += "  fake-ip-range: 198.18.0.1/16"
+        if (state.ipv6Enabled && !hasFakeIpRange6) inserts += "  fake-ip-range6: fc00::/18"
         if (inserts.isNotEmpty() && out.isNotEmpty()) {
             out.addAll(1, inserts)
         }
@@ -454,12 +466,25 @@ object ConfigSynthesizer {
     ) {
         sb.appendLine("dns:")
         sb.appendLine("  enable: true")
-        sb.appendLine("  ipv6: false")
+        sb.appendLine("  ipv6: ${state.ipv6Enabled}")
         sb.appendLine("  listen: 0.0.0.0:1053")
         sb.appendLine("  enhanced-mode: fake-ip")
+        sb.appendLine("  fake-ip-range: 198.18.0.1/16")
+        if (state.ipv6Enabled) {
+            sb.appendLine("  fake-ip-range6: fc00::/18")
+            sb.appendLine("  default-nameserver:")
+            sb.appendLine("    - 223.5.5.5")
+            sb.appendLine("    - 119.29.29.29")
+            sb.appendLine("    - 2400:3200::1")
+            sb.appendLine("    - 2402:4e00::")
+        }
         sb.appendLine("  nameserver:")
         sb.appendLine("    - 223.5.5.5")
         sb.appendLine("    - 119.29.29.29")
+        if (state.ipv6Enabled) {
+            sb.appendLine("    - 2400:3200::1")
+            sb.appendLine("    - 2402:4e00::")
+        }
 
         val customDnsList = openVpn?.customDns
             ?.split(',', ';', ' ')

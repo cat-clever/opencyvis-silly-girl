@@ -28,6 +28,7 @@ data class ActiveSelectionState(
     val delayTestUrl: String = DEFAULT_DELAY_TEST_URL,
     val bypassCn: Boolean = true,
     val openVpnGlobalWhenSolo: Boolean = false,
+    val ipv6Enabled: Boolean = true,
 ) {
     val hasAnyInternalTrack: Boolean
         get() = !selectedOpenVpnId.isNullOrBlank() || !selectedMeshProfileId.isNullOrBlank()
@@ -123,6 +124,8 @@ class ProxyPreferences(context: Context) {
 
     fun setOpenVpnGlobalWhenSolo(enabled: Boolean) = update { it.copy(openVpnGlobalWhenSolo = enabled) }
 
+    fun setIpv6Enabled(enabled: Boolean) = update { it.copy(ipv6Enabled = enabled) }
+
     fun setInternalRules(cidrs: List<String>, domains: List<String>) = update {
         it.copy(
             internalCidrs = cidrs.map { c -> c.trim() }.filter { c -> c.isNotEmpty() }.distinct(),
@@ -205,6 +208,7 @@ class ProxyPreferences(context: Context) {
                     .ifBlank { ActiveSelectionState.DEFAULT_DELAY_TEST_URL },
                 bypassCn = json.optBoolean("bypassCn", true),
                 openVpnGlobalWhenSolo = json.optBoolean("openVpnGlobalWhenSolo", false),
+                ipv6Enabled = json.optBoolean("ipv6Enabled", true),
             )
         } catch (_: Exception) {
             ActiveSelectionState()
@@ -228,6 +232,7 @@ class ProxyPreferences(context: Context) {
             put("delayTestUrl", value.delayTestUrl)
             put("bypassCn", value.bypassCn)
             put("openVpnGlobalWhenSolo", value.openVpnGlobalWhenSolo)
+            put("ipv6Enabled", value.ipv6Enabled)
         }
         val target = stateFile
         val tmp = File(target.parentFile, "${target.name}.tmp")

@@ -99,4 +99,48 @@ class SubscriptionSynthesizerTest {
         val yaml = ConfigSynthesizer.synthesize(sampleOpenVpn, null, state, sub).getOrThrow()
         assertTrue(yaml.contains("dialer-proxy: \"🚀 节点选择\""))
     }
+
+    @Test
+    fun subscriptionOverridesIpv6FalseToEnabledDualStack() {
+        val subYaml = """
+            ipv6: false
+            dns:
+              enable: true
+              ipv6: false
+              nameserver:
+                - 223.5.5.5
+            proxies:
+              - name: "V6-Node"
+                type: vless
+                server: "240e:1234::1"
+                port: 443
+                uuid: "11111111-2222-3333-4444-555555555555"
+                tls: true
+            proxy-groups:
+              - name: "Proxy"
+                type: select
+                proxies:
+                  - "V6-Node"
+            rules:
+              - MATCH,Proxy
+        """.trimIndent()
+        val sub = SubscriptionFetcher.parseLocalContent(subYaml, "V6Sub").getOrThrow()
+        val state = ActiveSelectionState(selectedSubscriptionId = sub.id, ipv6Enabled = true)
+        val yaml = ConfigSynthesizer.synthesize(null, null, state, sub).getOrThrow()
+
+        assertTrue(yaml.contains("\nipv6: true\n"))
+        assertTrue(yaml.contains("  ipv6: true"))
+        assertTrue(yaml.contains("  fake-ip-range6: fc00::/18"))
+        assertTrue(!yaml.contains("ipv6: false"))
+
+        val disabledYaml = ConfigSynthesizer.synthesize(
+            null,
+            null,
+            ActiveSelectionState(selectedSubscriptionId = sub.id, ipv6Enabled = false),
+            sub,
+        ).getOrThrow()
+        assertTrue(disabledYaml.contains("\nipv6: false\n"))
+        assertTrue(disabledYaml.contains("  ipv6: false"))
+        assertTrue(!disabledYaml.contains("fake-ip-range6"))
+    }
 }

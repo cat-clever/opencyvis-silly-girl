@@ -1707,6 +1707,8 @@
     <string name="proxy_bypass_cn_summary">中国大陆 IP 直接连接，不经过代理</string>
     <string name="proxy_ovpn_global_solo_title">仅 OpenVPN 时全局接管</string>
     <string name="proxy_ovpn_global_solo_summary">未启用代理节点时，将全部流量转发至 OpenVPN（关闭则仅内网规则走 OpenVPN）</string>
+    <string name="proxy_ipv6_enabled_title">启用 IPv6（双栈）</string>
+    <string name="proxy_ipv6_enabled_summary">允许通过手机卡/宽带 IPv6 连接节点，并在 VPN TUN 中接管 IPv6 流量防泄漏（切换时自动重建隧道）</string>
     <string name="proxy_internal_rules_title">内网网段与域名（走 OpenVPN）</string>
     <string name="proxy_internal_rules_summary">%1$d 个内网网段 · %2$d 个内网域名后缀</string>
     <string name="proxy_internal_rules_edit_title">编辑内网分流规则</string>
