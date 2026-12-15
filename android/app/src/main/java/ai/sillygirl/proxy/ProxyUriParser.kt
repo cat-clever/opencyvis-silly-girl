@@ -74,7 +74,7 @@ object ProxyUriParser {
         val uri = URI(raw)
         val uuid = uri.userInfo?.takeIf { it.isNotBlank() }
             ?: throw IllegalArgumentException("VLESS 缺少 UUID")
-        val host = uri.host?.takeIf { it.isNotBlank() }
+        val host = uri.host?.let(::stripIpv6Brackets)?.takeIf { it.isNotBlank() }
             ?: throw IllegalArgumentException("VLESS 缺少服务器地址")
         val port = if (uri.port > 0) uri.port else 443
         val query = parseQuery(uri.rawQuery)
@@ -134,7 +134,7 @@ object ProxyUriParser {
         val uri = URI(raw)
         val password = uri.userInfo?.takeIf { it.isNotBlank() }?.let(::urlDecode)
             ?: throw IllegalArgumentException("Trojan 缺少密码")
-        val host = uri.host?.takeIf { it.isNotBlank() }
+        val host = uri.host?.let(::stripIpv6Brackets)?.takeIf { it.isNotBlank() }
             ?: throw IllegalArgumentException("Trojan 缺少服务器地址")
         val port = if (uri.port > 0) uri.port else 443
         val query = parseQuery(uri.rawQuery)
@@ -179,7 +179,7 @@ object ProxyUriParser {
         val decoded = decodeBase64Relaxed(payload)
             ?: throw IllegalArgumentException("VMess Base64 解码失败")
         val json = JSONObject(decoded)
-        val host = json.optString("add").trim()
+        val host = stripIpv6Brackets(json.optString("add").trim())
         if (host.isEmpty()) throw IllegalArgumentException("VMess 缺少服务器地址")
         val port = json.optString("port").toIntOrNull() ?: json.optInt("port", 443)
         val uuid = json.optString("id").trim()
@@ -297,7 +297,7 @@ object ProxyUriParser {
         val uri = URI(normalized)
         val password = uri.userInfo?.takeIf { it.isNotBlank() }?.let(::urlDecode)
             ?: throw IllegalArgumentException("Hysteria2 缺少密码")
-        val host = uri.host?.takeIf { it.isNotBlank() }
+        val host = uri.host?.let(::stripIpv6Brackets)?.takeIf { it.isNotBlank() }
             ?: throw IllegalArgumentException("Hysteria2 缺少服务器地址")
         val port = if (uri.port > 0) uri.port else 443
         val query = parseQuery(uri.rawQuery)
@@ -565,6 +565,9 @@ object ProxyUriParser {
             }
         }
     }
+
+    private fun stripIpv6Brackets(host: String): String =
+        host.trim().removePrefix("[").removeSuffix("]")
 
     private fun yamlQuote(value: String): String = OvpnExporter.yamlQuote(value)
 }

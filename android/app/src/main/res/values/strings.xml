@@ -1751,6 +1751,8 @@
     <string name="proxy_bypass_cn_summary">Route China mainland IPs directly</string>
     <string name="proxy_ovpn_global_solo_title">Global OpenVPN when solo</string>
     <string name="proxy_ovpn_global_solo_summary">When only OpenVPN is enabled, route all traffic through OpenVPN instead of internal CIDRs only</string>
+    <string name="proxy_ipv6_enabled_title">Enable IPv6 (Dual-Stack)</string>
+    <string name="proxy_ipv6_enabled_summary">Allow connecting to IPv6 proxy nodes (e.g. cellular IPv6) and route IPv6 traffic through VPN TUN (rebuilds tunnel on toggle)</string>
     <string name="proxy_internal_rules_title">Internal CIDRs &amp; Domains (OpenVPN)</string>
     <string name="proxy_internal_rules_summary">%1$d CIDRs · %2$d domain suffixes</string>
     <string name="proxy_internal_rules_edit_title">Edit Internal Rules</string>

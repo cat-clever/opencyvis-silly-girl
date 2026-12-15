@@ -155,6 +155,9 @@ class DualProxyVpnService : VpnService() {
     private var isConnected = false
 
     @Volatile
+    private var activeTunIpv6Enabled = false
+
+    @Volatile
     private var userInitiatedStop = false
 
     @Volatile
@@ -377,7 +380,7 @@ class DualProxyVpnService : VpnService() {
         // Tear down any previous session cleanly before establishing a new TUN
         tearDownCoreAndTun()
 
-        // Establish Android TUN matching mihomo's default 198.18.0.1/30 address & DNS.
+        // Establish Android TUN matching mihomo's default 198.18.0.1/30 (and fdfe:dcba:9876::1/126 when IPv6 is enabled).
         // Do NOT call addDisallowedApplication(packageName): this app hosts Telegram IM,
         // LLM API clients, and the PRoot sandbox, all of which need to route through the VPN.
         // Loop prevention for mihomo's own outbound sockets in :core is handled by
@@ -388,6 +391,12 @@ class DualProxyVpnService : VpnService() {
             .addAddress("198.18.0.1", 30)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("198.18.0.2")
+        if (selection.ipv6Enabled) {
+            builder
+                .addAddress("fdfe:dcba:9876::1", 126)
+                .addRoute("::", 0)
+                .addDnsServer("fdfe:dcba:9876::2")
+        }
 
         val pfd = try {
             builder.establish()
@@ -441,6 +450,7 @@ class DualProxyVpnService : VpnService() {
         }
 
         isConnected = true
+        activeTunIpv6Enabled = selection.ipv6Enabled
         reconnectAttempt = 0
         acquireWifiLock()
         registerNetworkCallback()
@@ -468,71 +478,86 @@ class DualProxyVpnService : VpnService() {
         Log.i(TAG, "Dual-protocol VPN started ($subtitle)")
     }
 
-    private suspend fun reloadConfigInPlace() = lifecycleMutex.withLock {
-        if (!isConnected) return@withLock
-        val repo = ProxyRepository(this)
-        val selection = repo.preferences.current()
-        val openVpn = repo.getSelectedOpenVpnDecrypted()
-        val meshTunnel = repo.getSelectedMeshTunnel()
-        val proxy = repo.getSelectedProxy()
-        val subscription = repo.getSelectedSubscription()
+    private suspend fun reloadConfigInPlace() {
+        var needRebuildTun = false
+        lifecycleMutex.withLock {
+            if (!isConnected) return
+            val repo = ProxyRepository(this)
+            val selection = repo.preferences.current()
+            if (selection.ipv6Enabled != activeTunIpv6Enabled) {
+                needRebuildTun = true
+                ProxyLogStore.append(
+                    this,
+                    "INFO",
+                    "IPv6 setting changed ($activeTunIpv6Enabled -> ${selection.ipv6Enabled}); rebuilding VPN TUN",
+                )
+                return@withLock
+            }
+            val openVpn = repo.getSelectedOpenVpnDecrypted()
+            val meshTunnel = repo.getSelectedMeshTunnel()
+            val proxy = repo.getSelectedProxy()
+            val subscription = repo.getSelectedSubscription()
 
-        val yamlResult = ConfigSynthesizer.synthesize(openVpn, proxy, selection, subscription, meshTunnel)
-        val yaml = yamlResult.getOrElse { err ->
-            Log.w(TAG, "Reload skipped due to invalid config: ${err.message}")
+            val yamlResult = ConfigSynthesizer.synthesize(openVpn, proxy, selection, subscription, meshTunnel)
+            val yaml = yamlResult.getOrElse { err ->
+                Log.w(TAG, "Reload skipped due to invalid config: ${err.message}")
+                VpnStatusStore.write(
+                    this,
+                    VpnStatusStore.readRaw(this).copy(errorMessage = err.message)
+                )
+                return@withLock
+            }
+
+            val homeDir = File(filesDir, "mihomo").apply { mkdirs() }
+            runCatching { File(homeDir, "runtime_config.yaml").writeText(yaml, Charsets.UTF_8) }
+
+            MihomoNative.setDebugLogEnabled(selection.debugLogEnabled)
+            val forwardPort = if (openVpn != null) ConfigRepository(this).webRemotePort else 0
+            MihomoNative.setOpenVpnForwardPort(forwardPort)
+            val reloadErr = MihomoNative.reloadConfig(yaml)
+            if (reloadErr != null) {
+                Log.e(TAG, "MihomoNative.reloadConfig failed: $reloadErr")
+                ProxyLogStore.appendAlways(this, "ERROR", "reloadConfig failed: $reloadErr")
+                VpnStatusStore.write(
+                    this,
+                    VpnStatusStore.readRaw(this).copy(errorMessage = reloadErr)
+                )
+                return@withLock
+            }
+
+            if (userInitiatedStop || !isConnected) {
+                return@withLock
+            }
+
+            if (selection.keepCpuAwake) acquireCpuWakeLock() else releaseCpuWakeLock()
+            applySavedGroupSelections(selection.groupSelections)
+            ProxyLogStore.append(this, "INFO", "Hot-reloaded mihomo config")
+
+            currentOpenVpnName = openVpn?.name ?: meshTunnel?.let { "[${it.type.uppercase()}] ${it.name}" }
+            currentProxyName = subscription?.name ?: proxy?.name
+            val subtitle = buildActiveSummary(currentOpenVpnName, currentProxyName)
+            promoteForeground(subtitle)
+            val reloadStats = MihomoNative.getTrafficStats()
             VpnStatusStore.write(
                 this,
-                VpnStatusStore.readRaw(this).copy(errorMessage = err.message)
+                VpnStatusStore.readRaw(this).copy(
+                    state = VpnConnectionState.CONNECTED,
+                    errorMessage = null,
+                    activeOpenVpnName = currentOpenVpnName,
+                    activeOpenVpnIp = reloadStats.openVpnIp,
+                    openVpnState = resolveOpenVpnTrackState(reloadStats),
+                    openVpnError = reloadStats.openVpnError,
+                    activeProxyName = currentProxyName,
+                    clashState = if (currentProxyName != null) "connected" else "disabled",
+                    proxyGroupsJson = MihomoNative.getProxyGroupsJson(),
+                    servicePid = android.os.Process.myPid(),
+                )
             )
-            return@withLock
+            Log.i(TAG, "Hot-reloaded mihomo config ($subtitle)")
         }
-
-        val homeDir = File(filesDir, "mihomo").apply { mkdirs() }
-        runCatching { File(homeDir, "runtime_config.yaml").writeText(yaml, Charsets.UTF_8) }
-
-        MihomoNative.setDebugLogEnabled(selection.debugLogEnabled)
-        val forwardPort = if (openVpn != null) ConfigRepository(this).webRemotePort else 0
-        MihomoNative.setOpenVpnForwardPort(forwardPort)
-        val reloadErr = MihomoNative.reloadConfig(yaml)
-        if (reloadErr != null) {
-            Log.e(TAG, "MihomoNative.reloadConfig failed: $reloadErr")
-            ProxyLogStore.appendAlways(this, "ERROR", "reloadConfig failed: $reloadErr")
-            VpnStatusStore.write(
-                this,
-                VpnStatusStore.readRaw(this).copy(errorMessage = reloadErr)
-            )
-            return@withLock
+        if (needRebuildTun && !userInitiatedStop) {
+            startVpn()
         }
-
-        if (userInitiatedStop || !isConnected) {
-            return@withLock
-        }
-
-        if (selection.keepCpuAwake) acquireCpuWakeLock() else releaseCpuWakeLock()
-        applySavedGroupSelections(selection.groupSelections)
-        ProxyLogStore.append(this, "INFO", "Hot-reloaded mihomo config")
-
-        currentOpenVpnName = openVpn?.name ?: meshTunnel?.let { "[${it.type.uppercase()}] ${it.name}" }
-        currentProxyName = subscription?.name ?: proxy?.name
-        val subtitle = buildActiveSummary(currentOpenVpnName, currentProxyName)
-        promoteForeground(subtitle)
-        val reloadStats = MihomoNative.getTrafficStats()
-        VpnStatusStore.write(
-            this,
-            VpnStatusStore.readRaw(this).copy(
-                state = VpnConnectionState.CONNECTED,
-                errorMessage = null,
-                activeOpenVpnName = currentOpenVpnName,
-                activeOpenVpnIp = reloadStats.openVpnIp,
-                openVpnState = resolveOpenVpnTrackState(reloadStats),
-                openVpnError = reloadStats.openVpnError,
-                activeProxyName = currentProxyName,
-                clashState = if (currentProxyName != null) "connected" else "disabled",
-                proxyGroupsJson = MihomoNative.getProxyGroupsJson(),
-                servicePid = android.os.Process.myPid(),
-            )
-        )
-        Log.i(TAG, "Hot-reloaded mihomo config ($subtitle)")
     }
 
     private fun stopVpnAsync(clearError: Boolean, paused: Boolean = false) {
