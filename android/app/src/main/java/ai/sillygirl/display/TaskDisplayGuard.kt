@@ -274,26 +274,13 @@ class TaskDisplayGuard(
             return
         }
 
-        // Path 3: controlled task escaped — silent reparent back to VD immediately
-        val now = SystemClock.elapsedRealtime()
-        val lastRescue = synchronized(lock) { recentRescues[task.taskId] ?: 0 }
-        if (now - lastRescue < RESCUE_COOLDOWN_MS) {
-            Log.d(TAG, "Skipping — cooldown active for task ${task.taskId}")
-            return
-        }
-
-        synchronized(lock) { recentRescues[task.taskId] = now }
-        Log.i(TAG, "Silent reparent (escape rescue): ${task.topPackage} task=${task.taskId} → VD ${vdm.displayId}")
-        vdm.moveTaskToDisplay(task.taskId, vdm.displayId)
-        addControlledTask(task.copy(displayId = vdm.displayId))
-
-        dispatchingEscape = true
-        mainHandler.post {
-            try {
-                if (running) onEscape(task)
-            } finally {
-                dispatchingEscape = false
-            }
+        // Path 3: controlled task is now open on Display 0 outside the open_app launch window.
+        // The user opened (or reclaimed) this app on the host screen — release it from VD
+        // tracking instead of pulling it back from Display 0.
+        Log.i(TAG, "Releasing VD task to host screen (Display 0): ${task.topPackage} task=${task.taskId}")
+        removeControlledTask(task.taskId)
+        synchronized(lock) {
+            recentRescues.remove(task.taskId)
         }
     }
 

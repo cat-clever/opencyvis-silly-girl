@@ -20,4 +20,11 @@ public class TaskStackListener extends ITaskStackListener.Stub {
 
     public void onTaskRemoved(int taskId) {
     }
+
+    public void onActivityRestartAttempt(
+            ActivityManager.RunningTaskInfo task,
+            boolean homeTaskVisible,
+            boolean clearedTask,
+            boolean wasVisible) {
+    }
 }

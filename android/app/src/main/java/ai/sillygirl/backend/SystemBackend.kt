@@ -11,11 +11,38 @@ class SystemBackend : PrivilegeBackend {
         private const val TAG = "SystemBackend"
     }
 
+    private val hostHandbackController = VdHostHandbackController()
+    @Volatile
+    private var localVdDisplayId: Int = -1
+
+    fun startLocalVdHandback(vdDisplayId: Int) {
+        if (vdDisplayId <= 0) return
+        localVdDisplayId = vdDisplayId
+        hostHandbackController.start(vdDisplayId)
+    }
+
+    fun stopLocalVdHandback() {
+        localVdDisplayId = -1
+        hostHandbackController.stop()
+    }
+
+    fun noteVdLaunch(packageName: String?) {
+        if (localVdDisplayId > 0) {
+            hostHandbackController.noteVdLaunch(packageName)
+        }
+    }
+
     override fun injectInputEvent(event: InputEvent, displayId: Int, mode: Int): Boolean {
+        if (displayId > 0 && displayId == localVdDisplayId) {
+            hostHandbackController.noteVdInput()
+        }
         return InputOps.injectInputEvent(event, displayId, mode)
     }
 
     override fun injectKeyEvent(action: Int, keyCode: Int, repeat: Int, metaState: Int, displayId: Int, mode: Int): Boolean {
+        if (displayId > 0 && displayId == localVdDisplayId) {
+            hostHandbackController.noteVdInput()
+        }
         return InputOps.injectKeyEvent(action, keyCode, repeat, metaState, displayId, mode)
     }
 
@@ -36,6 +63,13 @@ class SystemBackend : PrivilegeBackend {
     }
 
     override fun startActivityOnDisplay(intentUri: String, displayId: Int): Boolean {
+        if (displayId > 0 && displayId == localVdDisplayId) {
+            val pkg = runCatching {
+                android.content.Intent.parseUri(intentUri, android.content.Intent.URI_INTENT_SCHEME)
+                    .component?.packageName
+            }.getOrNull()
+            hostHandbackController.noteVdLaunch(pkg)
+        }
         // System app has full permissions — direct startActivity with launchDisplayId works.
         // This codepath is only used for system flavor; standard flavor uses RemoteBackend.
         Log.i(TAG, "SystemBackend.startActivityOnDisplay not needed — system app can use Context.startActivity directly")
@@ -43,6 +77,9 @@ class SystemBackend : PrivilegeBackend {
     }
 
     override fun ensureVdHasContent(displayId: Int) {
+        if (displayId > 0 && displayId == localVdDisplayId) {
+            hostHandbackController.noteVdLaunch(null)
+        }
         // Launch home on the specified display to ensure a frame renders
         try {
             val cmd = arrayOf(
@@ -66,6 +103,9 @@ class SystemBackend : PrivilegeBackend {
     }
 
     override fun moveTaskToDisplay(taskId: Int, targetDisplayId: Int): Boolean {
+        if (targetDisplayId > 0 && targetDisplayId == localVdDisplayId) {
+            hostHandbackController.noteVdTaskMove(taskId)
+        }
         return DisplayOps.moveTaskToDisplay(taskId, targetDisplayId)
     }
 
@@ -79,5 +119,7 @@ class SystemBackend : PrivilegeBackend {
         }
     }
 
-    override fun destroy() {}
+    override fun destroy() {
+        stopLocalVdHandback()
+    }
 }

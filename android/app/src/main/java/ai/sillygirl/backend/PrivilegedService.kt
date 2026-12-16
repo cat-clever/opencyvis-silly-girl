@@ -38,6 +38,7 @@ class PrivilegedService : IPrivilegedService.Stub() {
 
     // ── Caller authorization (only the app's uid is allowed) ──
     private var authorizedCallerUid: Int = -1
+    private val hostHandbackController = VdHostHandbackController()
 
     private fun checkCaller() {
         val caller = Binder.getCallingUid()
@@ -55,6 +56,9 @@ class PrivilegedService : IPrivilegedService.Stub() {
 
     override fun injectMotionEvent(parceledEvent: ByteArray, displayId: Int, mode: Int): Boolean {
         checkCaller()
+        if (displayId > 0 && displayId == vdDisplayId) {
+            hostHandbackController.noteVdInput()
+        }
         val parcel = Parcel.obtain()
         return try {
             parcel.unmarshall(parceledEvent, 0, parceledEvent.size)
@@ -73,6 +77,9 @@ class PrivilegedService : IPrivilegedService.Stub() {
 
     override fun injectKeyEvent(action: Int, keyCode: Int, repeat: Int, metaState: Int, displayId: Int, mode: Int): Boolean {
         checkCaller()
+        if (displayId > 0 && displayId == vdDisplayId) {
+            hostHandbackController.noteVdInput()
+        }
         return InputOps.injectKeyEvent(action, keyCode, repeat, metaState, displayId, mode)
     }
 
@@ -265,6 +272,7 @@ class PrivilegedService : IPrivilegedService.Stub() {
             vdDisplayId = displayId
             cachedVdFrame = null
             mirrorReady = false
+            hostHandbackController.start(displayId)
             Log.i(TAG, "VD created: displayId=$displayId ${width}x${height}")
 
             // Create a mirror VD for always-on capture.
@@ -571,6 +579,9 @@ class PrivilegedService : IPrivilegedService.Stub() {
             "-a", "android.intent.action.MAIN",
             "-c", "android.intent.category.HOME"
         )
+        if (displayId > 0 && displayId == vdDisplayId) {
+            hostHandbackController.noteVdLaunch(null)
+        }
         try {
             val process = Runtime.getRuntime().exec(cmd)
             process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
@@ -593,6 +604,7 @@ class PrivilegedService : IPrivilegedService.Stub() {
 
     override fun releaseVirtualDisplay() {
         try {
+            hostHandbackController.stop()
             mirrorVd?.release()
             mirrorImageReader?.close()
             mirrorHandlerThread?.quitSafely()
@@ -630,6 +642,9 @@ class PrivilegedService : IPrivilegedService.Stub() {
         return try {
             val intent = android.content.Intent.parseUri(intentUri, android.content.Intent.URI_INTENT_SCHEME)
             val pkg = intent.component?.packageName
+            if (displayId > 0 && displayId == vdDisplayId) {
+                hostHandbackController.noteVdLaunch(pkg)
+            }
 
             // Pre-move: if the app already has a task on a different display,
             // move it to the target display BEFORE launching. This prevents
@@ -727,6 +742,9 @@ class PrivilegedService : IPrivilegedService.Stub() {
 
     override fun moveTaskToDisplay(taskId: Int, targetDisplayId: Int): Boolean {
         checkCaller()
+        if (targetDisplayId > 0 && targetDisplayId == vdDisplayId) {
+            hostHandbackController.noteVdTaskMove(taskId)
+        }
         return DisplayOps.moveTaskToDisplay(taskId, targetDisplayId)
     }
 

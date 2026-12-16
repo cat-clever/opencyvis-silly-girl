@@ -120,6 +120,85 @@ object DisplayOps {
     }
 
     /**
+     * Find an existing task for the given package on a specific display.
+     * Returns the first matching taskId, or null if none is found.
+     */
+    fun findTaskByPackageOnDisplay(displayId: Int, packageName: String): Int? {
+        if (displayId < 0 || packageName.isBlank()) return null
+        val atm = activityTaskManager ?: return null
+        try {
+            val tasks = getTasksForDisplay(atm, displayId, 50)
+            for (t in tasks) {
+                if (t == null) continue
+                val taskDisplayId = readIntField(t, "displayId") ?: Display.DEFAULT_DISPLAY
+                if (taskDisplayId != displayId) continue
+                val pkg = extractTaskPackage(t) ?: continue
+                if (pkg == packageName) {
+                    val taskId = readIntField(t, "taskId") ?: continue
+                    if (taskId > 0) return taskId
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "findTaskByPackageOnDisplay($displayId, $packageName) failed", e)
+        }
+        return null
+    }
+
+    /**
+     * Extract the package name of a TaskInfo (preferring baseActivity, falling back to topActivity).
+     */
+    fun extractTaskPackage(taskInfo: Any?): String? {
+        if (taskInfo == null) return null
+        val comp = readComponent(taskInfo, "baseActivity")
+            ?: readComponentFromGetter(taskInfo, "getBaseActivity")
+            ?: readComponent(taskInfo, "topActivity")
+            ?: readComponentFromGetter(taskInfo, "getTopActivity")
+        return comp?.packageName
+    }
+
+    /**
+     * Returns true if the given TaskInfo represents a Home/Launcher task
+     * (`WindowConfiguration.ACTIVITY_TYPE_HOME == 2`).
+     */
+    fun isHomeTask(taskInfo: Any?): Boolean {
+        if (taskInfo == null) return false
+        val topType = readIntField(taskInfo, "topActivityType")
+        if (topType == 2) return true
+        return try {
+            val config = readField(taskInfo, "configuration") ?: return false
+            val winConfig = readField(config, "windowConfiguration") ?: return false
+            val activityType = winConfig.javaClass.getMethod("getActivityType").invoke(winConfig) as? Int
+            activityType == 2
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun registerTaskStackListener(listener: Any): Boolean {
+        val atm = activityTaskManager ?: return false
+        return try {
+            val listenerType = Class.forName("android.app.ITaskStackListener")
+            val method = atm.javaClass.getMethod("registerTaskStackListener", listenerType)
+            method.invoke(atm, listener)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "registerTaskStackListener failed: ${e.message}")
+            false
+        }
+    }
+
+    fun unregisterTaskStackListener(listener: Any) {
+        val atm = activityTaskManager ?: return
+        try {
+            val listenerType = Class.forName("android.app.ITaskStackListener")
+            val method = atm.javaClass.getMethod("unregisterTaskStackListener", listenerType)
+            method.invoke(atm, listener)
+        } catch (e: Exception) {
+            Log.w(TAG, "unregisterTaskStackListener failed: ${e.message}")
+        }
+    }
+
+    /**
      * Find an existing task for the given package across all displays.
      * Returns (taskId, displayId) of the first match, or null if not found.
      */

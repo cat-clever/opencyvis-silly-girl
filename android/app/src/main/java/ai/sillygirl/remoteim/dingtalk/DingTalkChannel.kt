@@ -80,6 +80,12 @@ class DingTalkChannel(
             return
         }
 
+        wsClient?.disconnect()
+        wsClient = null
+        connectionMirrorJob?.cancel()
+        connectionMirrorJob = null
+        isConnected.value = false
+
         val openApi = DingTalkOpenApi(clientId = clientId, clientSecret = clientSecret)
         api = openApi
 

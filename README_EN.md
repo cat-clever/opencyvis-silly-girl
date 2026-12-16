@@ -92,10 +92,10 @@ Offload heavy repository analysis, software engineering, and deep research to a 
 - Deployment guide: [docs/remote-acp-vps.md](docs/remote-acp-vps.md).
 
 ### 5. Remote IM & Web Remote Control
-- **IM Control**: Control your phone remotely from **Feishu**, **Telegram**, or **QQ** — send tasks, receive screenshots and progress updates, answer follow-up questions, and monitor/reconnect channels from Settings. See [docs/remote-im-usage.md](docs/remote-im-usage.md).
+- **IM Control**: Control your phone remotely from **Feishu**, **DingTalk**, **Telegram**, or **QQ** — send tasks, receive screenshots and progress updates, answer follow-up questions, and monitor/reconnect channels from Settings. See [docs/remote-im-usage.md](docs/remote-im-usage.md).
 - **Web Remote & FRP**: View and interact with the virtual display from any browser on your LAN, over a VPN (e.g., OpenVPN), or over the internet via the built-in FRP client. See [docs/web-remote-frp.md](docs/web-remote-frp.md).
   - **🔒 Brute-Force Protection**: Entering the wrong Web Remote password/token **5 times automatically shuts down the remote desktop** to protect your device.
-  - **🤖 AI-Managed Remote Desktop & FRP**: **The AI agent can directly control Web Remote Desktop and FRP** — simply ask the AI (in-app or via Feishu / Telegram / QQ) to turn on/off the remote desktop, start/stop FRP tunneling, and share the access link on demand.
+  - **🤖 AI-Managed Remote Desktop & FRP**: **The AI agent can directly control Web Remote Desktop and FRP** — simply ask the AI (in-app or via Feishu / DingTalk / Telegram / QQ) to turn on/off the remote desktop, start/stop FRP tunneling, and share the access link on demand.
 
 ### 6. Built-in Dual-Protocol Proxy & Mesh VPN (Clash / mihomo + OpenVPN / Tailscale)
 > Special thanks to [@cat-clever](https://github.com/cat-clever) for designing and contributing this feature.
@@ -166,6 +166,9 @@ See [docs/model-benchmarks.md](docs/model-benchmarks.md) for full benchmark resu
 2. Open **Silly Girl** and complete the setup wizard via **ADB wireless pairing** (enter the 6-digit code directly in the notification shade) or grant access via **Shizuku**.
 3. Open **Settings → AI Service Profiles** and add your LLM endpoint (cloud or local).
 
+> [!TIP]
+> **Enabling Permissions with Wi-Fi Off**: Standard wireless ADB pairing requires Wi-Fi. If you want to enable permissions while **Wi-Fi is turned off**, you can use [shevery](https://github.com/HmnDev-Tech/shevery) + **TCP mode ADB** + **Compatibility Stub**.
+
 You can also configure a provider via deeplink:
 
 ```bash
@@ -201,7 +204,7 @@ For AOSP integration and platform signing, see [android/README-AOSP.md](android/
 - [On-Device Linux Sandbox](docs/linux-sandbox.md)
 - [Remote ACP Delegation (VPS)](docs/remote-acp-vps.md)
 - [Web Remote & FRP Deployment](docs/web-remote-frp.md)
-- [Remote IM Control (Feishu / Telegram / QQ)](docs/remote-im-usage.md)
+- [Remote IM Control (Feishu / DingTalk / Telegram / QQ)](docs/remote-im-usage.md)
 - [Model Benchmarks](docs/model-benchmarks.md)
 - [AOSP System App Integration](android/README-AOSP.md)
 

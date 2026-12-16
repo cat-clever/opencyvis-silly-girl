@@ -270,6 +270,7 @@
 
 <div id="actionMenu" class="fps-menu action-menu hidden" role="menu" aria-label="功能菜单">
   <button class="fps-option action-primary" role="menuitem" data-action="compose"><span>输入文本</span><span class="fps-tag">发送文字</span></button>
+  <button class="fps-option" role="menuitem" data-action="show_ime"><span>显示远程键盘</span><span class="fps-tag">系统键盘</span></button>
   <button class="fps-option" role="menuitem" data-action="apps"><span>应用切换</span><span class="fps-tag">启动/切换</span></button>
   <button class="fps-option" role="menuitem" data-action="clipboard"><span>剪贴板同步</span><span class="fps-tag">读写/粘贴</span></button>
   <div class="menu-sep"></div>
@@ -492,6 +493,7 @@
     { id: 'vol_up', label: '音量 +', shortLabel: '音量+' },
     { id: 'vol_down', label: '音量 -', shortLabel: '音量-' },
     { id: 'compose', label: '输入文本（弹出输入框）', shortLabel: '输入文本' },
+    { id: 'show_ime', label: '显示远程键盘（呼出系统键盘）', shortLabel: '远程键盘' },
     { id: 'fullscreen', label: '全屏切换', shortLabel: '全屏' },
     { id: 'toggle_control', label: '切换远控 / AI', shortLabel: '切换远控' },
     { id: 'wake_takeover', label: '亮屏并接管', shortLabel: '亮屏接管' },
@@ -851,6 +853,8 @@
         clipboardPullFeedback = false;
         toast('读取手机剪贴板失败');
       }
+    } else if (message.t === 'ime') {
+      toast(message.message || (message.shown ? '已呼出安卓系统键盘' : '未能呼出安卓系统键盘'));
     } else if (message.t === 'action_result') {
       if (message.message) toast(message.message);
     } else if (message.t === 'error') {
@@ -1876,6 +1880,9 @@
       case 'compose':
         showCompose();
         break;
+      case 'show_ime':
+        requestRemoteKeyboard();
+        break;
       case 'fullscreen':
         toggleFullscreen();
         break;
@@ -2006,6 +2013,20 @@
     composeInput.value = '';
     hideCompose();
     toast('已发送');
+  }
+
+  function requestRemoteKeyboard() {
+    if (!connected) {
+      toast('尚未连接');
+      return;
+    }
+    if (!control) {
+      toast('请先点击“远控”');
+      return;
+    }
+    if (!safeSend({ t: 'show_ime' })) {
+      toast('发送失败，请检查连接');
+    }
   }
 
   btnKeys.addEventListener('click', (e) => {

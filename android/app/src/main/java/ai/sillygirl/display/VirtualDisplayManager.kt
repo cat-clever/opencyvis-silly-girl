@@ -465,6 +465,7 @@ class VirtualDisplayManager(
             }
 
             Log.i(TAG, "Virtual display created: displayId=$id, ${width}x${height} @${dpi}dpi")
+            (backend as? SystemBackend)?.startLocalVdHandback(id)
 
             // Set IME policy to LOCAL so the keyboard renders inside the VD
             // (visible through SurfaceView in VIEW/TAKEOVER mode).
@@ -648,6 +649,7 @@ class VirtualDisplayManager(
             backend.releaseVirtualDisplay()
             remoteVdDisplayId = -1
         }
+        (backend as? SystemBackend)?.stopLocalVdHandback()
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.setOnImageAvailableListener(null, null)

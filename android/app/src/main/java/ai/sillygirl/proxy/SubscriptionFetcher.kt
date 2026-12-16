@@ -157,6 +157,7 @@ object SubscriptionFetcher {
 
     internal fun analyzeYaml(yaml: String): SubscriptionMeta {
         var section = ""
+        var sectionItemIndent = -1
         var nodeCount = 0
         var groupCount = 0
         var ruleCount = 0
@@ -187,15 +188,19 @@ object SubscriptionFetcher {
             if (indent == 0 && !trimmed.startsWith("-")) {
                 commitGroup()
                 section = trimmed.substringBefore(':').trim().lowercase()
+                sectionItemIndent = -1
                 continue
             }
 
             when (section) {
                 "proxies" -> {
                     if (trimmed.startsWith("- ")) {
-                        nodeCount++
-                        if (firstProxyName == null) {
-                            firstProxyName = extractInlineName(trimmed)
+                        if (sectionItemIndent < 0) sectionItemIndent = indent
+                        if (indent == sectionItemIndent) {
+                            nodeCount++
+                            if (firstProxyName == null) {
+                                firstProxyName = extractInlineName(trimmed)
+                            }
                         }
                     } else if (firstProxyName == null && trimmed.startsWith("name:")) {
                         firstProxyName = trimmed.substringAfter(':').trim().trim('"', '\'')
@@ -203,10 +208,13 @@ object SubscriptionFetcher {
                 }
                 "proxy-groups" -> {
                     if (trimmed.startsWith("- ")) {
-                        commitGroup()
-                        groupCount++
-                        currentGroupName = extractInlineName(trimmed)
-                        currentGroupType = extractInlineField(trimmed, "type")
+                        if (sectionItemIndent < 0) sectionItemIndent = indent
+                        if (indent == sectionItemIndent) {
+                            commitGroup()
+                            groupCount++
+                            currentGroupName = extractInlineName(trimmed)
+                            currentGroupType = extractInlineField(trimmed, "type")
+                        }
                     } else if (trimmed.startsWith("name:") && currentGroupName == null) {
                         currentGroupName = trimmed.substringAfter(':').trim().trim('"', '\'')
                     } else if (trimmed.startsWith("type:") && currentGroupType == null) {
@@ -215,7 +223,10 @@ object SubscriptionFetcher {
                 }
                 "rules" -> {
                     if (trimmed.startsWith("- ")) {
-                        ruleCount++
+                        if (sectionItemIndent < 0) sectionItemIndent = indent
+                        if (indent == sectionItemIndent) {
+                            ruleCount++
+                        }
                     }
                 }
             }

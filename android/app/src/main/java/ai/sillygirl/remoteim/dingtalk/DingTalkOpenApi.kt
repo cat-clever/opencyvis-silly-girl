@@ -2,16 +2,23 @@ package ai.sillygirl.remoteim.dingtalk
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** Single-use Stream Mode WebSocket connection ticket. */
 data class DingTalkStreamTicket(
@@ -86,6 +93,13 @@ class DingTalkOpenApi(
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    private val gatewayClient = client.newBuilder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .build()
+
     private val tokenMutex = Mutex()
 
     @Volatile
@@ -133,26 +147,47 @@ class DingTalkOpenApi(
     }
 
     /** Request a fresh single-use Stream Mode WebSocket endpoint + ticket. */
-    suspend fun openStreamConnection(): DingTalkStreamTicket = withContext(Dispatchers.IO) {
+    suspend fun openStreamConnection(): DingTalkStreamTicket = suspendCancellableCoroutine { cont ->
         val body = DingTalkProtocol.buildOpenConnectionBody(clientId, clientSecret)
         val req = Request.Builder()
             .url("$base/v1.0/gateway/connections/open")
             .post(body.toString().toRequestBody(JSON))
             .build()
 
-        client.newCall(req).execute().use { resp ->
-            val raw = resp.body?.string() ?: throw RuntimeException("Empty gateway response")
-            if (!resp.isSuccessful) {
-                throw RuntimeException("DingTalk openStreamConnection failed: HTTP ${resp.code} $raw")
+        val call = gatewayClient.newCall(req)
+        cont.invokeOnCancellation { call.cancel() }
+
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) {
+                    cont.resumeWithException(e)
+                }
             }
-            val obj = JSONObject(raw)
-            val endpoint = obj.optString("endpoint", "").trim()
-            val ticket = obj.optString("ticket", "").trim()
-            if (endpoint.isBlank() || ticket.isBlank()) {
-                throw RuntimeException("DingTalk openStreamConnection invalid payload: $raw")
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use { resp ->
+                        val raw = resp.body?.string() ?: throw RuntimeException("Empty gateway response")
+                        if (!resp.isSuccessful) {
+                            throw RuntimeException("DingTalk openStreamConnection failed: HTTP ${resp.code} $raw")
+                        }
+                        val obj = JSONObject(raw)
+                        val endpoint = obj.optString("endpoint", "").trim()
+                        val ticket = obj.optString("ticket", "").trim()
+                        if (endpoint.isBlank() || ticket.isBlank()) {
+                            throw RuntimeException("DingTalk openStreamConnection invalid payload: $raw")
+                        }
+                        if (cont.isActive) {
+                            cont.resume(DingTalkStreamTicket(endpoint = endpoint, ticket = ticket))
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (cont.isActive) {
+                        cont.resumeWithException(e)
+                    }
+                }
             }
-            DingTalkStreamTicket(endpoint = endpoint, ticket = ticket)
-        }
+        })
     }
 
     override suspend fun sendOtoText(

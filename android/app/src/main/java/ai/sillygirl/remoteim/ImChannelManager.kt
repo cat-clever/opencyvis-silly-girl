@@ -69,25 +69,23 @@ class ImChannelManager {
      *
      * @return true when the new channel started successfully.
      */
-    suspend fun restartChannel(channelId: String, factory: () -> ImChannel): Boolean {
-        val fresh = mutex.withLock {
-            channels.remove(channelId)?.let { existing ->
-                try {
-                    existing.stop()
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to stop $channelId during restart", e)
-                }
+    suspend fun restartChannel(channelId: String, factory: () -> ImChannel): Boolean = mutex.withLock {
+        channels.remove(channelId)?.let { existing ->
+            try {
+                existing.stop()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to stop $channelId during restart", e)
             }
-            factory().also { channel ->
-                channel.setMessageHandler { msg -> router?.onInbound(channel, msg) }
-                channels[channelId] = channel
-            }
+        }
+        val fresh = factory().also { channel ->
+            channel.setMessageHandler { msg -> router?.onInbound(channel, msg) }
+            channels[channelId] = channel
         }
 
         // Evict stale pooled connections & refresh VPN proxy cache before starting fresh channel.
         ai.sillygirl.network.HttpClientProvider.resetConnections()
 
-        return try {
+        try {
             fresh.start()
             Log.i(TAG, "Restarted channel: $channelId")
             true

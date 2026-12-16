@@ -1,6 +1,8 @@
 package ai.sillygirl.remoteim.dingtalk
 
 import android.util.Log
+import ai.sillygirl.network.HttpClientProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,24 +30,42 @@ import java.util.concurrent.TimeUnit
  * 4. Reconnect with exponential backoff on disconnect/failure, always fetching a
  *    fresh ticket since DingTalk tickets are single-use and expire after 90s.
  */
-class DingTalkWsClient(
-    private val api: DingTalkOpenApi,
-    private val onMessage: suspend (DingTalkInbound) -> Unit
+class DingTalkWsClient internal constructor(
+    private val ticketProvider: suspend () -> DingTalkStreamTicket,
+    private val onMessage: suspend (DingTalkInbound) -> Unit,
+    private val socketFactory: (String, WebSocketListener) -> WebSocket,
+    private val backoffMs: LongArray = BACKOFF_MS,
+    private val handshakeTimeoutMs: Long = HANDSHAKE_TIMEOUT_MS,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val onResetConnections: () -> Unit = { HttpClientProvider.resetConnections() }
 ) {
+    constructor(
+        api: DingTalkOpenApi,
+        onMessage: suspend (DingTalkInbound) -> Unit
+    ) : this(
+        ticketProvider = { api.openStreamConnection() },
+        onMessage = onMessage,
+        socketFactory = defaultSocketFactory()
+    )
+
     companion object {
         private const val TAG = "DingTalkWsClient"
         private const val DEDUP_CAPACITY = 128
+        private const val HANDSHAKE_TIMEOUT_MS = 20_000L
         private val BACKOFF_MS = longArrayOf(2_000, 5_000, 10_000, 30_000, 60_000)
+
+        private fun defaultSocketFactory(): (String, WebSocketListener) -> WebSocket {
+            val client = HttpClientProvider.newBuilder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .pingInterval(30, TimeUnit.SECONDS)
+                .build()
+            return { url, listener ->
+                client.newWebSocket(Request.Builder().url(url).build(), listener)
+            }
+        }
     }
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    private val client = ai.sillygirl.network.HttpClientProvider.newBuilder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .pingInterval(30, TimeUnit.SECONDS)
-        .build()
 
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected
@@ -54,6 +74,9 @@ class DingTalkWsClient(
 
     @Volatile
     private var webSocket: WebSocket? = null
+
+    @Volatile
+    private var handshakeTimeoutJob: Job? = null
 
     @Volatile
     private var reconnectJob: Job? = null
@@ -82,6 +105,7 @@ class DingTalkWsClient(
     private fun newListener(generation: Int) = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             if (generation != connectionGeneration) return
+            stopHandshakeTimeout()
             _connected.value = true
             backoffIndex = 0
             Log.i(TAG, "DingTalk Stream WebSocket connected")
@@ -97,13 +121,13 @@ class DingTalkWsClient(
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (generation != connectionGeneration) return
             Log.i(TAG, "DingTalk Stream WebSocket closed: $code $reason")
-            handleSocketGone()
+            handleSocketGone(resetPool = false)
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (generation != connectionGeneration) return
             Log.e(TAG, "DingTalk Stream WebSocket failure: ${t.message}")
-            handleSocketGone()
+            handleSocketGone(resetPool = true)
         }
     }
 
@@ -117,6 +141,7 @@ class DingTalkWsClient(
     fun disconnect() {
         running = false
         connectionGeneration++
+        stopHandshakeTimeout()
         synchronized(reconnectLock) {
             reconnectJob?.cancel()
             reconnectJob = null
@@ -137,6 +162,7 @@ class DingTalkWsClient(
         Log.i(TAG, "Network changed; resetting DingTalk Stream connection")
         backoffIndex = 0
         _connected.value = false
+        stopHandshakeTimeout()
         synchronized(reconnectLock) {
             reconnectJob?.cancel()
             reconnectJob = null
@@ -149,7 +175,7 @@ class DingTalkWsClient(
         if (ws != null) {
             runCatching { ws.cancel() }
         }
-        ai.sillygirl.network.HttpClientProvider.resetConnections()
+        onResetConnections()
         launchConnect()
     }
 
@@ -164,9 +190,12 @@ class DingTalkWsClient(
         if (!running) return
 
         val ticket = try {
-            api.openStreamConnection()
+            ticketProvider()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to open DingTalk stream connection, will retry", e)
+            onResetConnections()
             scheduleReconnect()
             return
         }
@@ -178,11 +207,20 @@ class DingTalkWsClient(
 
         connectionGeneration++
         val generation = connectionGeneration
-        webSocket?.cancel()
-        webSocket = client.newWebSocket(
-            Request.Builder().url(wsUrl).build(),
-            newListener(generation)
-        )
+        val oldSocket = webSocket
+        webSocket = null
+        oldSocket?.cancel()
+
+        startHandshakeTimeout(generation)
+        webSocket = try {
+            socketFactory(wsUrl, newListener(generation))
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to open DingTalk Stream WebSocket, will retry", e)
+            stopHandshakeTimeout()
+            onResetConnections()
+            scheduleReconnect()
+            null
+        }
     }
 
     private suspend fun handleFrame(socket: WebSocket, raw: String) {
@@ -214,10 +252,13 @@ class DingTalkWsClient(
                         if (headerMessageId.isNotBlank()) {
                             socket.send(DingTalkProtocol.buildAckFrame(headerMessageId).toString())
                         }
+                        stopHandshakeTimeout()
                         _connected.value = false
                         backoffIndex = 0
                         connectionGeneration++
-                        socket.close(1000, "server disconnect")
+                        webSocket = null
+                        runCatching { socket.close(1000, "server disconnect") }
+                        runCatching { socket.cancel() }
                         scheduleReconnect()
                     }
                     else -> {
@@ -261,9 +302,34 @@ class DingTalkWsClient(
         }
     }
 
-    private fun handleSocketGone() {
+    private fun startHandshakeTimeout(generation: Int) {
+        stopHandshakeTimeout()
+        handshakeTimeoutJob = scope.launch {
+            delay(handshakeTimeoutMs)
+            if (!running || generation != connectionGeneration || _connected.value) return@launch
+            Log.w(TAG, "DingTalk Stream handshake timed out (${handshakeTimeoutMs}ms) — reconnecting")
+            connectionGeneration++
+            val oldSocket = webSocket
+            webSocket = null
+            oldSocket?.cancel()
+            onResetConnections()
+            scheduleReconnect()
+        }
+    }
+
+    private fun stopHandshakeTimeout() {
+        handshakeTimeoutJob?.cancel()
+        handshakeTimeoutJob = null
+    }
+
+    private fun handleSocketGone(resetPool: Boolean) {
+        stopHandshakeTimeout()
+        webSocket = null
         _connected.value = false
         if (!running) return
+        if (resetPool) {
+            onResetConnections()
+        }
         scheduleReconnect()
     }
 
@@ -272,8 +338,8 @@ class DingTalkWsClient(
         synchronized(reconnectLock) {
             if (reconnectJob?.isActive == true) return
 
-            val delayMs = BACKOFF_MS[backoffIndex.coerceAtMost(BACKOFF_MS.lastIndex)]
-            if (backoffIndex < BACKOFF_MS.lastIndex) backoffIndex++
+            val delayMs = backoffMs[backoffIndex.coerceAtMost(backoffMs.lastIndex)]
+            if (backoffIndex < backoffMs.lastIndex) backoffIndex++
 
             Log.i(TAG, "Reconnecting DingTalk Stream in ${delayMs}ms")
             reconnectJob = scope.launch {
